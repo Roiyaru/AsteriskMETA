@@ -194,13 +194,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          ls -lh app/build/outputs/apk/release
           apk="$(find app/build/outputs/apk/release -maxdepth 1 -type f -name '*arm64-v8a*.apk' | head -n 1)"
           if [ -z "$apk" ]; then
             echo "::error::No arm64-v8a release APK was produced."
             exit 1
           fi
 
-          abis="$(unzip -Z1 "$apk" | awk -F/ '/^lib\// { print $2 }' | sort -u)"
+          abis="$(unzip -Z1 "$apk" | awk -F/ '/^lib\// { print $2 }' | sort -u | paste -sd, -)"
           if [ "$abis" != "arm64-v8a" ]; then
             echo "::error::Expected only arm64-v8a native libraries, found: ${abis:-none}."
             exit 1
@@ -209,8 +210,9 @@ jobs:
           verify_dir="$RUNNER_TEMP/apk-verify"
           rm -rf "$verify_dir"
           unzip -q "$apk" 'lib/arm64-v8a/*' -d "$verify_dir"
-          if find "$verify_dir" -type f -exec strings {} + | grep -qi 'meow-parity'; then
-            echo "::error::APK contains the Meow parity core marker instead of Mihomo."
+          marker="$(find "$verify_dir" -type f -exec strings {} + | grep -i 'meow-parity' | head -n 1 || true)"
+          if [ -n "$marker" ]; then
+            echo "::error::APK contains the Meow parity core marker instead of Mihomo: $marker"
             exit 1
           fi
 
