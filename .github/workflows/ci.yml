@@ -112,7 +112,26 @@ jobs:
           echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/$ndk_version" >> "$GITHUB_ENV"
 
       - name: Run unit tests
-        run: ./gradlew --no-daemon :app:testDebugUnitTest -Pcore=${{ matrix.core }}
+        shell: bash
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon :app:testDebugUnitTest -Pcore=${{ matrix.core }} --stacktrace 2>&1 | tee unit-test.log
 
       - name: Assemble release APKs
-        run: ./gradlew --no-daemon :app:assembleRelease -Pcore=${{ matrix.core }}
+        shell: bash
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon :app:assembleRelease -Pcore=${{ matrix.core }} --stacktrace 2>&1 | tee build.log
+
+      - name: Upload diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-diagnostics-${{ matrix.core }}
+          path: |
+            unit-test.log
+            build.log
+            app/build/reports/tests/**
+            app/build/test-results/**
+          if-no-files-found: ignore
+          retention-days: 7

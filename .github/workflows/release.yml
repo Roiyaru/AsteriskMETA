@@ -182,7 +182,19 @@ jobs:
           fi
 
       - name: Build release APKs
-        run: ./gradlew --no-daemon :app:assembleRelease -Pcore=${{ matrix.core }}
+        shell: bash
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon :app:assembleRelease -Pcore=${{ matrix.core }} --stacktrace 2>&1 | tee build.log
+
+      - name: Upload build diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-diagnostics-${{ matrix.core }}
+          path: build.log
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Sign release APKs
         if: steps.version.outputs.is_release == 'true'
