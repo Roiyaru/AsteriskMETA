@@ -38,22 +38,27 @@ internal object PrivateNetworkRoutes {
     val ipv6: List<NetworkRouteCidr> by lazy { complement("::/0", ipv6Excluded) }
 
     private fun complement(root: String, excluded: List<String>): List<NetworkRouteCidr> {
-        var routes = listOf(root.toRange().toCidr())
+        var ranges = listOf(root.toRange())
         excluded.forEach { cidr ->
-            val range = cidr.toRange()
-            routes = routes.flatMap { route ->
-                val current = "${route.address}/${route.prefixLength}".toRange()
+            val excludedRange = cidr.toRange()
+            ranges = ranges.flatMap { current ->
                 when {
-                    current.end < range.start || current.start > range.end -> listOf(route)
-                    range.start <= current.start && range.end >= current.end -> emptyList()
+                    current.end < excludedRange.start || current.start > excludedRange.end -> listOf(current)
+                    excludedRange.start <= current.start && excludedRange.end >= current.end -> emptyList()
                     else -> buildList {
-                        if (current.start < range.start) addRange(current.start, range.start - BigInteger.ONE, current.bitLength)
-                        if (range.end < current.end) addRange(range.end + BigInteger.ONE, current.end, current.bitLength)
+                        if (current.start < excludedRange.start) {
+                            add(AddressRange(current.start, excludedRange.start - BigInteger.ONE, current.bitLength))
+                        }
+                        if (excludedRange.end < current.end) {
+                            add(AddressRange(excludedRange.end + BigInteger.ONE, current.end, current.bitLength))
+                        }
                     }
                 }
             }
         }
-        return routes
+        return buildList {
+            ranges.forEach { range -> addRange(range.start, range.end, range.bitLength) }
+        }
     }
 
     private fun MutableList<NetworkRouteCidr>.addRange(
@@ -64,10 +69,11 @@ internal object PrivateNetworkRoutes {
         var cursor = start
         while (cursor <= end) {
             val remaining = end - cursor + BigInteger.ONE
-            val alignmentBits = if (cursor == BigInteger.ZERO) remaining.bitLength() else cursor.getLowestSetBit()
-            val blockBits = minOf(alignmentBits, remaining.bitLength())
-            val size = BigInteger.ONE.shiftLeft(blockBits - 1)
-            add(NetworkRouteCidr(formatAddress(cursor, bitLength), bitLength - blockBits + 1))
+            val alignmentBits = if (cursor == BigInteger.ZERO) remaining.bitLength() - 1 else cursor.getLowestSetBit()
+            val blockBits = minOf(alignmentBits, remaining.bitLength() - 1)
+            val size = BigInteger.ONE.shiftLeft(blockBits)
+            check(size > BigInteger.ZERO && cursor + size <= end + BigInteger.ONE)
+            add(NetworkRouteCidr(formatAddress(cursor, bitLength), bitLength - blockBits))
             cursor += size
         }
     }
@@ -81,15 +87,6 @@ internal object PrivateNetworkRoutes {
         val hostBits = bitLength - prefix
         val size = BigInteger.ONE.shiftLeft(hostBits)
         return AddressRange(value, value + size - BigInteger.ONE, bitLength)
-    }
-
-    private fun NetworkRouteCidr.toRange(): AddressRange = "${address}/${prefixLength}".toRange()
-
-    private fun AddressRange.toCidr(): NetworkRouteCidr {
-        val remaining = end - start + BigInteger.ONE
-        val alignmentBits = if (start == BigInteger.ZERO) remaining.bitLength() else start.getLowestSetBit()
-        val blockBits = minOf(alignmentBits, remaining.bitLength())
-        return NetworkRouteCidr(formatAddress(start, bitLength), bitLength - blockBits + 1)
     }
 
     private fun parseNumericAddress(address: String): ByteArray {
