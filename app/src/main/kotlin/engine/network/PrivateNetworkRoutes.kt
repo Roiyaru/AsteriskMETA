@@ -38,22 +38,22 @@ internal object PrivateNetworkRoutes {
     val ipv6: List<NetworkRouteCidr> by lazy { complement("::/0", ipv6Excluded) }
 
     private fun complement(root: String, excluded: List<String>): List<NetworkRouteCidr> {
-        var routes = listOf(root)
+        var routes = listOf(root.toRange().toCidr())
         excluded.forEach { cidr ->
             val range = cidr.toRange()
             routes = routes.flatMap { route ->
-                val current = route.toRange()
+                val current = "${route.address}/${route.prefixLength}".toRange()
                 when {
                     current.end < range.start || current.start > range.end -> listOf(route)
                     range.start <= current.start && range.end >= current.end -> emptyList()
                     else -> buildList {
                         if (current.start < range.start) addRange(current.start, range.start - BigInteger.ONE, current.bitLength)
                         if (range.end < current.end) addRange(range.end + BigInteger.ONE, current.end, current.bitLength)
-                    }.map { "${it.address}/${it.prefixLength}" }
+                    }
                 }
             }
         }
-        return routes.map { it.toCidr() }
+        return routes
     }
 
     private fun MutableList<NetworkRouteCidr>.addRange(
