@@ -19,6 +19,11 @@ require(bundledCoreId == "mihomo" || bundledCoreId == "meow") {
     "Gradle property core must be mihomo or meow, but was $bundledCoreId"
 }
 val bundledCoreArtifact = if (bundledCoreId == "meow") "libclash-rs" else "libclash"
+val releaseAbis = providers.gradleProperty("abi").orNull
+    ?.split(',')
+    ?.map(String::trim)
+    ?.filter(String::isNotEmpty)
+    ?.takeIf(List<String>::isNotEmpty)
 
 android {
     namespace = "app"
@@ -62,8 +67,8 @@ android {
         abi {
             isEnable = true
             reset()
-            include(*ProjectConfig.SUPPORTED_ANDROID_ABIS.toTypedArray())
-            isUniversalApk = true
+            include(*(releaseAbis ?: ProjectConfig.SUPPORTED_ANDROID_ABIS).toTypedArray())
+            isUniversalApk = releaseAbis == null
         }
     }
 

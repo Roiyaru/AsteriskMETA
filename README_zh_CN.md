@@ -107,7 +107,7 @@ debug 版本使用 application id `org.asterisk.zcc.ameta.debug`，并使用带 
 CI Release 固定为 Mihomo 和 arm64-v8a：
 
 ```bash
-./gradlew :app:assembleRelease -Pcore=mihomo -Pandroid.injected.build.abi=arm64-v8a
+./gradlew :app:assembleRelease -Pcore=mihomo -Pabi=arm64-v8a
 ```
 
 若 APK 含非 arm64 原生库或 `meow-parity` 核心标记，构建将失败。源码仍保留全部 ABI split 供本地开发使用。

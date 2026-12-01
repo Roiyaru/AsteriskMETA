@@ -107,7 +107,7 @@ The default and release core is Mihomo: `./gradlew :app:assembleRelease` (or `-P
 CI release builds are fixed to Mihomo and arm64-v8a:
 
 ```bash
-./gradlew :app:assembleRelease -Pcore=mihomo -Pandroid.injected.build.abi=arm64-v8a
+./gradlew :app:assembleRelease -Pcore=mihomo -Pabi=arm64-v8a
 ```
 
 The build rejects an APK that contains non-arm64 native libraries or the `meow-parity` core marker. The source tree keeps all ABI splits available for local development.
