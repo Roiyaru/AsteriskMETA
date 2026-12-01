@@ -10,8 +10,8 @@ Android Mihomo/Meow GUI client.
 
 ## Proxy Cores
 
-- Each APK bundles one proxy core; release APKs with the `-meow` suffix bundle Meow.
-- Both builds share the package name; installing one over the other switches the proxy core.
+- Release APKs bundle Mihomo, the default proxy core.
+- Meow remains available for test builds through the `meow-kernel-test` workflow; test APKs use the same package name, so installing one over the other switches the proxy core.
 
 ## Run Modes
 
@@ -102,7 +102,9 @@ The build downloads the pinned AndroidLibClashLite AAR, builds the native submod
 
 Debug builds carry the application id `org.asterisk.zcc.ameta.debug` and a DEV-badged launcher icon (`app/src/debug/res`), so a debug build installs alongside a release build.
 
-Use `-Pcore=meow` for the Meow build, default is `-Pcore=mihomo`.
+The default and release core is Mihomo: `./gradlew :app:assembleRelease` (or `-Pcore=mihomo`). Use `-Pcore=meow` only for Meow test builds.
+
+GitHub Actions builds a pre-release when `ProjectConfig.VERSION_NAME` is not strict `x.y.z`. Pre-releases do not require formal release signing secrets and are signed with the repository test certificate; formal `x.y.z` releases still require the configured release keystore secrets.
 
 The Android NDK version is pinned by `ProjectConfig.NDK_VERSION` in [`buildSrc/src/main/kotlin/BuildConfig.kt`](buildSrc/src/main/kotlin/BuildConfig.kt). Install that version through SDK Manager.
 

@@ -33,7 +33,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        core: [mihomo, meow]
+        core: [mihomo]
     outputs:
       version_name: ${{ steps.version.outputs.version_name }}
       tag_name: ${{ steps.version.outputs.tag_name }}

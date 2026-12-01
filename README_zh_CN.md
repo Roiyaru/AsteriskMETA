@@ -10,8 +10,8 @@ Android Mihomo/Meow GUI 客户端。
 
 ## 代理核心
 
-- 每个 APK 只内置一个代理核心，Release 中带 `-meow` 后缀的 APK 内置 Meow。
-- 两者包名相同，覆盖安装即可切换代理核心。
+- Release APK 内置默认代理核心 Mihomo。
+- Meow 仅供 `meow-kernel-test` 工作流生成测试包；测试包与正式包名相同，覆盖安装即可切换代理核心。
 
 ## 运行模式
 
@@ -102,7 +102,9 @@ macOS 或 Linux：
 
 debug 版本使用 application id `org.asterisk.zcc.ameta.debug`，并使用带 DEV 横幅的启动图标（`app/src/debug/res`），因此可以和 release 版本同时安装。
 
-使用 `-Pcore=meow` 构建 Meow 版，默认值为 `-Pcore=mihomo`。
+默认及 Release 核心为 Mihomo：`./gradlew :app:assembleRelease`（或 `-Pcore=mihomo`）。`-Pcore=meow` 仅用于 Meow 测试构建。
+
+当 `ProjectConfig.VERSION_NAME` 不是严格的 `x.y.z` 时，GitHub Actions 构建 pre-release。pre-release 不要求正式签名 secrets，使用仓库测试证书签名；正式 `x.y.z` 发布仍要求配置正式 keystore secrets。
 
 Android NDK 版本由 [`buildSrc/src/main/kotlin/BuildConfig.kt`](buildSrc/src/main/kotlin/BuildConfig.kt) 中的 `ProjectConfig.NDK_VERSION` 固定。请通过 SDK Manager 安装该版本。
 

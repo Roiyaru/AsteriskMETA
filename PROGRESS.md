@@ -12,6 +12,7 @@
 - CI 增加 `main` push 触发，并在 mihomo/meow 两个矩阵中运行单测和 release 构建。
 - 本地 Gradle 下载已停止；构建验证以 GitHub Actions 结果为准。
 - pre-release（非严格 x.y.z）跳过正式签名 secrets 校验，改用仓库既有测试证书签名；普通 push 不再自动发送 Telegram，正式版仍要求正式签名 secrets。
+- 2026-12-02：Release 构建矩阵恢复为仅 Mihomo；Meow 仅保留 `meow-kernel-test` 测试构建。README 中英文构建说明同步默认核心与 pre-release 签名规则。
 
 ## 当前状态：fork 已重置为纯上游 + 单条测试构建提交；parity 内核构建中
 
