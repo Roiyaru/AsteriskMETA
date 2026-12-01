@@ -152,6 +152,7 @@ jobs:
           diagnostics_branch="ci-diagnostics-${{ github.run_id }}-${{ matrix.core }}"
           mkdir -p "$mirror_dir"
           git -C "$mirror_dir" init
+          git -C "$mirror_dir" config http.https://github.com/.extraheader "$header"
           git -C "$mirror_dir" remote add origin "$(git remote get-url origin)"
           git -C "$mirror_dir" checkout -b "$diagnostics_branch"
           destination="$mirror_dir/${{ matrix.core }}-${{ github.run_id }}"
