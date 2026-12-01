@@ -49,7 +49,7 @@ internal object PrivateNetworkRoutes {
                     else -> buildList {
                         if (current.start < range.start) addRange(current.start, range.start - BigInteger.ONE, current.bitLength)
                         if (range.end < current.end) addRange(range.end + BigInteger.ONE, current.end, current.bitLength)
-                    }
+                    }.map { "${it.address}/${it.prefixLength}" }
                 }
             }
         }
