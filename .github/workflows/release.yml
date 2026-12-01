@@ -193,30 +193,33 @@ jobs:
       - name: Verify Mihomo arm64 APK
         shell: bash
         run: |
-          set -euo pipefail
-          ls -lh app/build/outputs/apk/release
-          apk="$(find app/build/outputs/apk/release -maxdepth 1 -type f -name '*arm64-v8a*.apk' | head -n 1)"
-          if [ -z "$apk" ]; then
-            echo "::error::No arm64-v8a release APK was produced."
-            exit 1
-          fi
+          python3 - <<'PY'
+          import glob
+          import os
+          import zipfile
 
-          abis="$(unzip -Z1 "$apk" | awk -F/ '/^lib\// { print $2 }' | sort -u | paste -sd, -)"
-          if [ "$abis" != "arm64-v8a" ]; then
-            echo "::error::Expected only arm64-v8a native libraries, found: ${abis:-none}."
-            exit 1
-          fi
+          apks = glob.glob('app/build/outputs/apk/release/*arm64-v8a*.apk')
+          if not apks:
+              print('::error::No arm64-v8a release APK was produced.')
+              raise SystemExit(1)
 
-          verify_dir="$RUNNER_TEMP/apk-verify"
-          rm -rf "$verify_dir"
-          unzip -q "$apk" 'lib/arm64-v8a/*' -d "$verify_dir"
-          marker="$(find "$verify_dir" -type f -exec strings {} + | grep -i 'meow-parity' | head -n 1 || true)"
-          if [ -n "$marker" ]; then
-            echo "::error::APK contains the Meow parity core marker instead of Mihomo: $marker"
-            exit 1
-          fi
+          apk = apks[0]
+          with zipfile.ZipFile(apk) as archive:
+              names = archive.namelist()
+              abis = sorted({name.split('/')[1] for name in names if name.startswith('lib/') and name.count('/') >= 2})
+              if abis != ['arm64-v8a']:
+                  print(f"::error::Expected only arm64-v8a native libraries, found: {','.join(abis) or 'none'}.")
+                  raise SystemExit(1)
 
-          echo "Verified Mihomo arm64 APK: $apk ($(stat -c%s "$apk") bytes)"
+              marker = b'meow-parity'
+              for name in names:
+                  if name.startswith('lib/arm64-v8a/'):
+                      if marker in archive.read(name).lower():
+                          print(f"::error::APK contains the Meow parity core marker instead of Mihomo: {name}")
+                          raise SystemExit(1)
+
+          print(f"Verified Mihomo arm64 APK: {apk} ({os.path.getsize(apk)} bytes)")
+          PY
 
       - name: Upload build diagnostics
         if: failure()
