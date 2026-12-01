@@ -16,6 +16,7 @@
 - 2026-12-02：Release 明确传 `-Pcore=mihomo`，并通过项目参数 `-Pabi=arm64-v8a` 限定 split；新增 APK 门禁，拒绝非 arm64 原生库和 `meow-parity` 标记；只上传 arm64 产物。不传 `-Pabi` 时源码仍构建全 ABI。
 - 2026-12-02：pre 构建也创建 GitHub Pre-release（tag `v<version>-<run number>`），APK 直接出现在 Releases；正式版仍标记 latest。
 - 2026-12-02：pre 包隔离为 `org.asterisk.zcc.ameta.pre` + `AsteriskMETA Pre` + 仓库测试证书，CI 用 aapt2 校验 applicationId，无法覆盖正式版；正式包保持原包名与正式签名。
+- 2026-12-02：修正功能入口可见性。开关从隐藏的“其他”弹层移到“代理设置”主页面：VPN Service 卡片 TUN 设置之后，以及 ROOT 模式卡片底部。
 
 ## 当前状态：fork 已重置为纯上游 + 单条测试构建提交；parity 内核构建中
 
