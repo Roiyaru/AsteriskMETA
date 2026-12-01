@@ -14,6 +14,7 @@
 - pre-release（非严格 x.y.z）跳过正式签名 secrets 校验，改用仓库既有测试证书签名；普通 push 不再自动发送 Telegram，正式版仍要求正式签名 secrets。
 - 2026-12-02：Release 构建矩阵恢复为仅 Mihomo；Meow 仅保留 `meow-kernel-test` 测试构建。README 中英文构建说明同步默认核心与 pre-release 签名规则。
 - 2026-12-02：Release 明确传 `-Pcore=mihomo`，并通过项目参数 `-Pabi=arm64-v8a` 限定 split；新增 APK 门禁，拒绝非 arm64 原生库和 `meow-parity` 标记；只上传 arm64 产物。不传 `-Pabi` 时源码仍构建全 ABI。
+- 2026-12-02：pre 构建也创建 GitHub Pre-release（tag `v<version>-<run number>`），APK 直接出现在 Releases；正式版仍标记 latest。
 
 ## 当前状态：fork 已重置为纯上游 + 单条测试构建提交；parity 内核构建中
 

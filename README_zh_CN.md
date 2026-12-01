@@ -112,7 +112,7 @@ CI Release 固定为 Mihomo 和 arm64-v8a：
 
 若 APK 含非 arm64 原生库或 `meow-parity` 核心标记，构建将失败。源码仍保留全部 ABI split 供本地开发使用。
 
-当 `ProjectConfig.VERSION_NAME` 不是严格的 `x.y.z` 时，GitHub Actions 构建 pre-release。pre-release 不要求正式签名 secrets，使用仓库测试证书签名；正式 `x.y.z` 发布仍要求配置正式 keystore secrets。
+当 `ProjectConfig.VERSION_NAME` 不是严格的 `x.y.z` 时，GitHub Actions 发布带 tag 的 GitHub Pre-release，并附带 arm64 APK。pre-release 不要求正式签名 secrets，使用仓库测试证书签名；正式 `x.y.z` 发布仍要求配置正式 keystore secrets。
 
 Android NDK 版本由 [`buildSrc/src/main/kotlin/BuildConfig.kt`](buildSrc/src/main/kotlin/BuildConfig.kt) 中的 `ProjectConfig.NDK_VERSION` 固定。请通过 SDK Manager 安装该版本。
 
