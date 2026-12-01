@@ -135,3 +135,32 @@ jobs:
             app/build/test-results/**
           if-no-files-found: ignore
           retention-days: 7
+
+      - name: Mirror diagnostics to ci-logs
+        if: failure()
+        shell: bash
+        run: |
+          set -euo pipefail
+          git remote set-url origin "https://github.com/${{ github.repository }}.git"
+          header="$(git config --get http.https://github.com/.extraheader || true)"
+          if [ -z "$header" ]; then
+            echo "::error::No checkout credential header; cannot mirror diagnostics."
+            exit 1
+          fi
+          git config http.https://github.com/.extraheader "$header"
+          mirror_dir="$RUNNER_TEMP/ci-logs"
+          git clone --depth 1 --branch ci-logs "$(git remote get-url origin)" "$mirror_dir" 2>/dev/null || {
+            mkdir -p "$mirror_dir"
+            git -C "$mirror_dir" init
+            git -C "$mirror_dir" remote add origin "$(git remote get-url origin)"
+            git -C "$mirror_dir" checkout -b ci-logs
+          }
+          destination="$mirror_dir/${{ matrix.core }}-${{ github.run_id }}"
+          mkdir -p "$destination"
+          cp unit-test.log build.log "$destination/" 2>/dev/null || true
+          cp -R app/build/reports/tests app/build/test-results "$destination/" 2>/dev/null || true
+          git -C "$mirror_dir" config user.name "github-actions[bot]"
+          git -C "$mirror_dir" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C "$mirror_dir" add .
+          git -C "$mirror_dir" commit -m "CI diagnostics for ${{ github.run_id }} (${{ matrix.core }})"
+          git -C "$mirror_dir" push origin HEAD:ci-logs
