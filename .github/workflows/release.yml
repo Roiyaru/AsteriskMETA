@@ -185,7 +185,36 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          ./gradlew --no-daemon :app:assembleRelease -Pcore=${{ matrix.core }} --stacktrace 2>&1 | tee build.log
+          ./gradlew --no-daemon :app:assembleRelease \
+            -Pcore=mihomo \
+            -Pandroid.injected.build.abi=arm64-v8a \
+            --stacktrace 2>&1 | tee build.log
+
+      - name: Verify Mihomo arm64 APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk="$(find app/build/outputs/apk/release -maxdepth 1 -type f -name '*arm64-v8a*.apk' | head -n 1)"
+          if [ -z "$apk" ]; then
+            echo "::error::No arm64-v8a release APK was produced."
+            exit 1
+          fi
+
+          abis="$(unzip -Z1 "$apk" | awk -F/ '/^lib\// { print $2 }' | sort -u)"
+          if [ "$abis" != "arm64-v8a" ]; then
+            echo "::error::Expected only arm64-v8a native libraries, found: ${abis:-none}."
+            exit 1
+          fi
+
+          verify_dir="$RUNNER_TEMP/apk-verify"
+          rm -rf "$verify_dir"
+          unzip -q "$apk" 'lib/arm64-v8a/*' -d "$verify_dir"
+          if find "$verify_dir" -type f -exec strings {} + | grep -qi 'meow-parity'; then
+            echo "::error::APK contains the Meow parity core marker instead of Mihomo."
+            exit 1
+          fi
+
+          echo "Verified Mihomo arm64 APK: $apk ($(stat -c%s "$apk") bytes)"
 
       - name: Upload build diagnostics
         if: failure()
@@ -336,34 +365,6 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           path: release-artifacts/*-arm64-v8a.apk
-          if-no-files-found: error
-          archive: false
-
-      - name: Upload armeabi-v7a APK artifact
-        uses: actions/upload-artifact@v7
-        with:
-          path: release-artifacts/*-armeabi-v7a.apk
-          if-no-files-found: error
-          archive: false
-
-      - name: Upload x86 APK artifact
-        uses: actions/upload-artifact@v7
-        with:
-          path: release-artifacts/*-x86.apk
-          if-no-files-found: error
-          archive: false
-
-      - name: Upload x86_64 APK artifact
-        uses: actions/upload-artifact@v7
-        with:
-          path: release-artifacts/*-x86_64.apk
-          if-no-files-found: error
-          archive: false
-
-      - name: Upload universal APK artifact
-        uses: actions/upload-artifact@v7
-        with:
-          path: release-artifacts/*-universal.apk
           if-no-files-found: error
           archive: false
 
