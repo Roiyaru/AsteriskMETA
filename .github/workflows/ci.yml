@@ -136,31 +136,32 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      - name: Mirror diagnostics to ci-logs
+      - name: Annotate test failures
         if: failure()
         shell: bash
         run: |
-          set -euo pipefail
-          git remote set-url origin "https://github.com/${{ github.repository }}.git"
-          header="$(git config --get http.https://github.com/.extraheader || true)"
-          if [ -z "$header" ]; then
-            echo "::error::No checkout credential header; cannot mirror diagnostics."
-            exit 1
-          fi
-          git config http.https://github.com/.extraheader "$header"
-          mirror_dir="$RUNNER_TEMP/ci-logs"
-          diagnostics_branch="ci-diagnostics-${{ github.run_id }}-${{ matrix.core }}"
-          mkdir -p "$mirror_dir"
-          git -C "$mirror_dir" init
-          git -C "$mirror_dir" config http.https://github.com/.extraheader "$header"
-          git -C "$mirror_dir" remote add origin "$(git remote get-url origin)"
-          git -C "$mirror_dir" checkout -b "$diagnostics_branch"
-          destination="$mirror_dir/${{ matrix.core }}-${{ github.run_id }}"
-          mkdir -p "$destination"
-          cp unit-test.log build.log "$destination/" 2>/dev/null || true
-          cp -R app/build/reports/tests app/build/test-results "$destination/" 2>/dev/null || true
-          git -C "$mirror_dir" config user.name "github-actions[bot]"
-          git -C "$mirror_dir" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git -C "$mirror_dir" add .
-          git -C "$mirror_dir" commit -m "CI diagnostics for ${{ github.run_id }} (${{ matrix.core }})"
-          git -C "$mirror_dir" push origin HEAD:"$diagnostics_branch"
+          python3 - <<'PY'
+          import glob
+          import xml.etree.ElementTree as ET
+
+          def escape(message):
+              return message.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+
+          count = 0
+          for path in glob.glob('app/build/test-results/**/TEST-*.xml', recursive=True):
+              root = ET.parse(path).getroot()
+              for case in root.findall('testcase'):
+                  for failure in list(case.findall('failure')) + list(case.findall('error')):
+                      message = f"{case.get('name')}: {failure.get('message') or ''}\n{failure.text or ''}"[:6000]
+                      print(f"::error file={path},line=1::{escape(message)}")
+                      count += 1
+                      if count >= 10:
+                          raise SystemExit(0)
+          if count == 0:
+              for line in open('unit-test.log', encoding='utf-8', errors='replace'):
+                  if 'e: ' in line or 'FAILED' in line or 'What went wrong' in line:
+                      print(f"::error::{escape(line.strip())[:6000]}")
+                      count += 1
+                      if count >= 10:
+                          break
+          PY
