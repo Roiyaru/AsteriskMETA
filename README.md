@@ -112,7 +112,7 @@ CI release builds are fixed to Mihomo and arm64-v8a:
 
 The build rejects an APK that contains non-arm64 native libraries or the `meow-parity` core marker. The source tree keeps all ABI splits available for local development.
 
-When `ProjectConfig.VERSION_NAME` is not strict `x.y.z`, GitHub Actions publishes a tagged GitHub Pre-release with the arm64 APK. Pre-releases do not require formal release signing secrets and are signed with the repository test certificate; formal `x.y.z` releases still require the configured release keystore secrets.
+When `ProjectConfig.VERSION_NAME` is not strict `x.y.z`, GitHub Actions publishes a tagged GitHub Pre-release with the arm64 APK. Pre-releases use the isolated application id `org.asterisk.zcc.ameta.pre`, the `AsteriskMETA Pre` label and the repository test certificate, so they cannot overwrite a formal installation; formal `x.y.z` releases keep `org.asterisk.zcc.ameta` and the configured release keystore secrets.
 
 The Android NDK version is pinned by `ProjectConfig.NDK_VERSION` in [`buildSrc/src/main/kotlin/BuildConfig.kt`](buildSrc/src/main/kotlin/BuildConfig.kt). Install that version through SDK Manager.
 

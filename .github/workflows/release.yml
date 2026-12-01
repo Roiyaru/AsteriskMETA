@@ -92,6 +92,26 @@ jobs:
           echo "is_release=$is_release" >> "$GITHUB_OUTPUT"
           echo "create_github_release=$create_github_release" >> "$GITHUB_OUTPUT"
 
+      - name: Prepare pre-release application identity
+        if: steps.version.outputs.is_release != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          file=buildSrc/src/main/kotlin/BuildConfig.kt
+          base_version="${{ steps.version.outputs.version_name }}"
+          pre_version="${base_version%-dev}-ameta-pre"
+          case "$pre_version" in
+            *-ameta-pre) ;;
+            *) pre_version="${base_version}-ameta-pre" ;;
+          esac
+
+          sed -i 's|const val PACKAGE_NAME = "org\.asterisk\.zcc\.ameta"|const val PACKAGE_NAME = "org.asterisk.zcc.ameta.pre"|' "$file"
+          sed -i "s|const val VERSION_NAME = \"[^\"]*\"|const val VERSION_NAME = \"$pre_version\"|" "$file"
+          sed -i 's|<string name="app_name">AsteriskMETA</string>|<string name="app_name">AsteriskMETA Pre</string>|' \
+            app/src/main/res/values/strings.xml app/src/main/res/values-zh-rCN/strings.xml
+          grep -nE 'VERSION_NAME|PACKAGE_NAME' "$file" | head -n 3
+          grep -n 'name="app_name"' app/src/main/res/values*/strings.xml
+
       - name: Make Gradle wrapper executable
         run: chmod +x ./gradlew
 
@@ -196,6 +216,20 @@ jobs:
             -Pcore=mihomo \
             -Pabi=arm64-v8a \
             --stacktrace 2>&1 | tee build.log
+
+      - name: Verify pre-release application identity
+        if: steps.version.outputs.is_release != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk="$(find app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk' | head -n 1)"
+          aapt2="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS_VERSION/aapt2"
+          badging="$("$aapt2" dump badging "$apk" | head -n 1)"
+          echo "$badging"
+          if [[ "$badging" != *"package: name='org.asterisk.zcc.ameta.pre'"* ]]; then
+            echo "::error::Pre-release applicationId is not isolated from upstream: $badging"
+            exit 1
+          fi
 
       - name: Verify Mihomo arm64 APK
         shell: bash
@@ -340,6 +374,9 @@ jobs:
           fi
           if [ -z "$version_name" ]; then
             version_name="$CONFIG_VERSION_NAME"
+          fi
+          if [ "${{ steps.version.outputs.is_release }}" != "true" ]; then
+            version_name="${version_name%-dev}-ameta-pre"
           fi
 
           version_code="$(git rev-list --count HEAD)"
