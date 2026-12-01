@@ -150,7 +150,6 @@ internal fun AppState.toSnifferSettingsDraft(): SnifferSettingsDraft {
 }
 
 internal data class OtherSettingsDraft(
-    val globalBypassPrivateNetwork: Boolean = false,
     val enableGeodataMode: Boolean = false,
     val mihomoGeodataLoader: Int = MihomoGeodataLoaderStandard,
     val mihomoFindProcessMode: Int = MihomoFindProcessModeStrict,
@@ -168,7 +167,6 @@ internal data class OtherSettingsDraft(
 
 internal fun AppState.toOtherSettingsDraft(): OtherSettingsDraft {
     return OtherSettingsDraft(
-        globalBypassPrivateNetwork = globalBypassPrivateNetwork,
         enableGeodataMode = enableGeodataMode,
         mihomoGeodataLoader = mihomoGeodataLoader,
         mihomoFindProcessMode = mihomoFindProcessMode,
@@ -188,7 +186,6 @@ internal fun AppState.toOtherSettingsDraft(): OtherSettingsDraft {
 /** An unfixed port stays as resolved: the sheet only shows it. */
 internal fun AppState.withOtherSettings(draft: OtherSettingsDraft): AppState {
     return copy(
-        globalBypassPrivateNetwork = draft.globalBypassPrivateNetwork,
         enableGeodataMode = draft.enableGeodataMode,
         mihomoGeodataLoader = draft.mihomoGeodataLoader,
         mihomoFindProcessMode = draft.mihomoFindProcessMode,
