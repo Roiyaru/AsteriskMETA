@@ -164,6 +164,7 @@ jobs:
           echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/$ndk_version" >> "$GITHUB_ENV"
 
       - name: Validate signing secrets
+        if: steps.version.outputs.is_release == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -184,6 +185,7 @@ jobs:
         run: ./gradlew --no-daemon :app:assembleRelease -Pcore=${{ matrix.core }}
 
       - name: Sign release APKs
+        if: steps.version.outputs.is_release == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -227,6 +229,44 @@ jobs:
 
           if ! find signed-apks -type f -name "*.apk" | grep -q .; then
             echo "::error::No signed release APKs were produced."
+            exit 1
+          fi
+
+      - name: Sign pre-release APKs with test certificate
+        if: steps.version.outputs.is_release != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # Pre-release builds use the repository's existing test certificate and
+          # never require or read the formal release signing secrets.
+          openssl pkcs12 -export \
+            -out "$RUNNER_TEMP/pre-release.p12" \
+            -inkey signing/key.pem \
+            -in signing/cert.pem \
+            -name testkey \
+            -passout pass:androidtest
+
+          zipalign="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS_VERSION/zipalign"
+          apksigner="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS_VERSION/apksigner"
+          mkdir -p signed-apks
+          shopt -s nullglob
+          for apk in app/build/outputs/apk/release/*.apk; do
+            base_name="$(basename "$apk" .apk)"
+            aligned_apk="$RUNNER_TEMP/${base_name}-aligned.apk"
+            signed_apk="signed-apks/${base_name}-signed.apk"
+            "$zipalign" -p -f 4 "$apk" "$aligned_apk"
+            "$apksigner" sign \
+              --ks "$RUNNER_TEMP/pre-release.p12" \
+              --ks-pass pass:androidtest \
+              --ks-key-alias testkey \
+              --key-pass pass:androidtest \
+              --out "$signed_apk" \
+              "$aligned_apk"
+            "$apksigner" verify --verbose "$signed_apk"
+          done
+          if ! find signed-apks -type f -name "*.apk" | grep -q .; then
+            echo "::error::No signed pre-release APKs were produced."
             exit 1
           fi
 
@@ -325,7 +365,7 @@ jobs:
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
       TELEGRAM_MESSAGE_THREAD_ID: ${{ secrets.TELEGRAM_MESSAGE_THREAD_ID }}
       TELEGRAM_MAX_DOCUMENT_BYTES: ${{ vars.TELEGRAM_MAX_DOCUMENT_BYTES }}
-      SEND_TO_TELEGRAM: ${{ github.event_name != 'workflow_dispatch' || github.event.inputs.send_to_telegram == 'true' }}
+      SEND_TO_TELEGRAM: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.send_to_telegram == 'true' }}
       REQUESTED_VERSION_NAME: ${{ github.event.inputs.version_name }}
     steps:
       - name: Checkout

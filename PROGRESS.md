@@ -11,6 +11,7 @@
 - 新增 `PrivateNetworkRoutesTest`，覆盖 IPv4/IPv6 公网路由完整性与私有地址排除。
 - CI 增加 `main` push 触发，并在 mihomo/meow 两个矩阵中运行单测和 release 构建。
 - 本地 Gradle 下载已停止；构建验证以 GitHub Actions 结果为准。
+- pre-release（非严格 x.y.z）跳过正式签名 secrets 校验，改用仓库既有测试证书签名；普通 push 不再自动发送 Telegram，正式版仍要求正式签名 secrets。
 
 ## 当前状态：fork 已重置为纯上游 + 单条测试构建提交；parity 内核构建中
 
