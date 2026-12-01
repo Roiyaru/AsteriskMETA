@@ -218,6 +218,16 @@ internal fun OtherSettingsBottomSheet(
                         }
                     }
                 }
+
+                SettingsSheetSection(title = stringResource(R.string.settings_other_section_private_network)) {
+                    SwitchPreference(
+                        title = stringResource(R.string.settings_other_global_bypass_private_network),
+                        icon = Icons.Rounded.Security,
+                        summary = stringResource(R.string.settings_other_global_bypass_private_network_summary),
+                        checked = draft.globalBypassPrivateNetwork,
+                        onCheckedChange = { onDraftChange(draft.copy(globalBypassPrivateNetwork = it)) },
+                    )
+                }
             }
         }
     }

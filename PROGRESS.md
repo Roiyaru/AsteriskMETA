@@ -1,6 +1,16 @@
 # PROGRESS.md
 
-最后更新：2026-11-28 03:0x（本地时间）
+最后更新：2026-12-02 01:45（本地时间）
+
+## 2026-12-02：全局绕过私有网络
+
+- 基线：`origin/main` `533978e`，已确认同步上游最新提交。
+- “其他（代理设置）”底部新增“全局绕过私有网络”，默认关闭；图标使用 Material Security 盾牌。
+- 设置已接入 SharedPreferences、备份/恢复、VPN Service 启动参数。
+- VPN 开启后不再添加默认路由，而是安装私有/本机地址段的补集路由，流量在进入 Mihomo、clash-rs、meow-rs 或 hev-tun 之前绕过核心；ROOT 路径沿用既有私有地址绕过。
+- 新增 `PrivateNetworkRoutesTest`，覆盖 IPv4/IPv6 公网路由完整性与私有地址排除。
+- CI 增加 `main` push 触发，并在 mihomo/meow 两个矩阵中运行单测和 release 构建。
+- 本地 Gradle 下载已停止；构建验证以 GitHub Actions 结果为准。
 
 ## 当前状态：fork 已重置为纯上游 + 单条测试构建提交；parity 内核构建中
 

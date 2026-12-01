@@ -1015,7 +1015,10 @@
     <string name="settings_other_section_external_control">外部控制</string>
     <string name="settings_other_section_geodata">GEO 数据</string>
     <string name="settings_other_section_process">进程匹配</string>
-    <string name="settings_other_summary">GEO 数据、进程匹配与外部控制</string>
+    <string name="settings_other_global_bypass_private_network">全局绕过私有网络</string>
+    <string name="settings_other_global_bypass_private_network_summary">开启后核心不再处理私有网络链接</string>
+    <string name="settings_other_section_private_network">私有网络</string>
+    <string name="settings_other_summary">GEO 数据、进程匹配、外部控制与私有网络</string>
 
     <!-- Service control -->
     <string name="settings_service_control">服务控制</string>
