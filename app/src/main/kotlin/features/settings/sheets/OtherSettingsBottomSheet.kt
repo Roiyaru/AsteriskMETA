@@ -218,7 +218,6 @@ internal fun OtherSettingsBottomSheet(
                         }
                     }
                 }
-
             }
         }
     }

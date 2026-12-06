@@ -84,6 +84,7 @@ import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import app.effects.NodeDelayAutoProbe
+import app.modes.MainSwitchLocationNavigationBar
 import app.modes.NavigationBarStyleCompact
 import app.navigation.MainDestination
 import app.navigation.MainDestinationState
@@ -101,6 +102,7 @@ import features.logs.CoreLogsPage
 import features.logs.LogcatLogsPage
 import features.mihomo.MihomoDashboardPage
 import features.mihomo.MihomoOverrideScriptEditPage
+import features.mihomo.MihomoOverrideScriptUrlImportPage
 import features.mihomo.MihomoOverrideScriptListPage
 import features.mihomo.MihomoProfileEditPage
 import features.mihomo.MihomoProfileListPage
@@ -280,6 +282,9 @@ fun AppContent(
                         )
                     }
                 }
+                entry<Route.MihomoOverrideScriptUrlImport> {
+                    MihomoOverrideScriptUrlImportPage(padding)
+                }
                 entry<Route.MihomoProfileEdit> { route ->
                     key(route.profileId, route.type, route.draftId, route.editContent) {
                         MihomoProfileEditPage(
@@ -356,6 +361,7 @@ private fun Home(
     val layoutDirection = LocalLayoutDirection.current
     val navigationItems = mainNavigationItems()
     val appState by LocalAppStateStore.current.collectAppState()
+    val showServicePowerButton = appState.mainSwitchLocation == MainSwitchLocationNavigationBar
     val autoHideNavigationBar = appState.autoHideNavigationBar && !showNavigationRail
     val shouldAutoHide by rememberUpdatedState(autoHideNavigationBar)
     var isBottomBarVisible by remember { mutableStateOf(true) }
@@ -393,7 +399,9 @@ private fun Home(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                 ) {
-                    HomeServicePowerButton(modifier = Modifier.padding(vertical = 12.dp))
+                    if (showServicePowerButton) {
+                        HomeServicePowerButton(modifier = Modifier.padding(vertical = 12.dp))
+                    }
                     navigationItems.forEach { item ->
                         NavigationRailItem(
                             selected = mainDestinationState.current == item.destination,
@@ -437,6 +445,7 @@ private fun Home(
                             navigationItems = navigationItems,
                             mainDestinationState = mainDestinationState,
                             navigationBarStyle = appState.navigationBarStyle,
+                            showServicePowerButton = showServicePowerButton,
                         )
                     }
                 }
@@ -460,10 +469,17 @@ private fun MainNavigationBar(
     navigationItems: List<MainNavigationItem>,
     mainDestinationState: MainDestinationState,
     navigationBarStyle: Int,
+    showServicePowerButton: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val selectedDestination = mainDestinationState.current
-    if (navigationBarStyle == NavigationBarStyleCompact) {
+    val compact = navigationBarStyle == NavigationBarStyleCompact
+    val trailingAction: (@Composable () -> Unit)? = if (showServicePowerButton) {
+        { HomeServicePowerButton(compact = compact) }
+    } else {
+        null
+    }
+    if (compact) {
         AsteriskCompactNavigationBar(
             tabs = navigationItems.map { item ->
                 AsteriskCompactNavigationTab(
@@ -474,13 +490,13 @@ private fun MainNavigationBar(
                 )
             },
             modifier = modifier,
-            trailingAction = { HomeServicePowerButton(compact = true) },
+            trailingAction = trailingAction,
         )
         return
     }
     AsteriskFloatingNavigationBar(
         modifier = modifier,
-        trailingAction = { HomeServicePowerButton() },
+        trailingAction = trailingAction,
     ) {
         navigationItems.forEach { item ->
             AsteriskFloatingNavigationItem(
@@ -552,6 +568,15 @@ internal class HomeServiceControl(private val operationState: HomeServiceOperati
         set(value) { operationState.modeOperationInProgress = value }
     val serviceOperationInProgress: Boolean get() = operation != HomeServiceOperation.Idle
     val busy: Boolean get() = serviceOperationInProgress || modeOperationInProgress
+
+    val inProgressLabelRes: Int?
+        get() = when (operation) {
+            HomeServiceOperation.Idle -> null
+            HomeServiceOperation.Starting -> R.string.home_service_starting
+            HomeServiceOperation.Stopping -> R.string.home_service_stopping
+            HomeServiceOperation.Applying -> R.string.home_service_applying
+        }
+
     var toggleService: () -> Unit = {}
 }
 
@@ -633,12 +658,8 @@ private fun HomeServicePowerButton(
     val control = LocalHomeServiceControl.current
     val contentColor = floatingActionContentColor(appState.proxyRunning)
     val label = stringResource(
-        when (control.operation) {
-            HomeServiceOperation.Starting -> R.string.home_service_starting
-            HomeServiceOperation.Stopping -> R.string.home_service_stopping
-            HomeServiceOperation.Applying -> R.string.home_service_applying
-            HomeServiceOperation.Idle -> if (appState.proxyRunning) R.string.home_service_stop else R.string.home_service_start
-        },
+        control.inProgressLabelRes
+            ?: if (appState.proxyRunning) R.string.home_service_stop else R.string.home_service_start,
     )
     val status = stringResource(if (appState.proxyRunning) R.string.home_service_enabled else R.string.home_service_disabled)
     val semanticsModifier = modifier.semantics {

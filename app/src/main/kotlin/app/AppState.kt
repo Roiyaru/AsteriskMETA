@@ -7,6 +7,7 @@ import engine.network.withoutIpv6FakeIpPool
 
 import app.modes.ColorModeSystem
 import app.modes.LanguageModeSystem
+import app.modes.MainSwitchLocationNavigationBar
 import app.modes.NavigationBarStyleClassic
 import app.modes.NetworkActivityStyleDotted
 import app.modes.MihomoModeRule
@@ -57,6 +58,7 @@ data class AppState(
     val hideLauncherIcon: Boolean = false,
     val autoHideNavigationBar: Boolean = false,
     val navigationBarStyle: Int = NavigationBarStyleClassic,
+    val mainSwitchLocation: Int = MainSwitchLocationNavigationBar,
 
     val mihomoProfiles: List<MihomoProfileState> = DefaultMihomoProfiles,
     val nextMihomoProfileId: Int = 1,
@@ -94,10 +96,9 @@ data class AppState(
     val localProxyListenAllInterfaces: Boolean = false,
     val localProxyUsername: String = "",
     val localProxyPassword: String = "",
+    val enableVpnPrivateAddressBypass: Boolean = false,
     val enableVpnAppendHttpProxy: Boolean = false,
     val enableVpnHevTun: Boolean = false,
-    /** Excludes private and local destinations before they enter any proxy core. */
-    val globalBypassPrivateNetwork: Boolean = false,
 
     /**
      * Starts the VPN Service by itself after boot, and restores it after an app update. VPN
