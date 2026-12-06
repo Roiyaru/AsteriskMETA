@@ -74,9 +74,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -1405,19 +1408,52 @@ private fun MihomoProxyNodeCard(
             } else {
                 MaterialTheme.typography.titleMedium
             }
+            val displayName = node.title.ifBlank { node.name }
+            val ipv4Label = stringResource(R.string.common_ipv4)
+            val ipv6Label = stringResource(R.string.common_ipv6)
+            val entryFamilyText = remember(entryFamilies, ipv4Label, ipv6Label) {
+                entryConnectionFamilyText(entryFamilies, ipv4Label, ipv6Label)
+            }
+            // The family label takes the title's second line when the name fits one line, and
+            // tucks right after the name's tail when the name itself already wraps onto the
+            // second. The first layout pass renders the label on its own line; an ellipsized
+            // last line means the name wrapped, so the next pass moves the label inline.
+            var entryFamilyOnOwnLine by remember(node.id, displayName) {
+                mutableStateOf<Boolean?>(null)
+            }
+            val entryFamilySpan = SpanStyle(
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = if (compact) 10.sp else MaterialTheme.typography.labelSmall.fontSize,
+                fontWeight = FontWeight.Medium,
+            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
-                    text = node.title.ifBlank { node.name },
+                    text = buildAnnotatedString {
+                        append(displayName)
+                        if (entryFamilyText != null) {
+                            withStyle(entryFamilySpan) {
+                                // The inline gap uses non-breaking spaces so the label stays
+                                // glued to the name's tail instead of wrapping on its own.
+                                append(if (entryFamilyOnOwnLine == false) "  " else "\n")
+                                append(entryFamilyText)
+                            }
+                        }
+                    },
                     modifier = Modifier.weight(1f),
                     style = titleStyle,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
+                    onTextLayout = { result ->
+                        if (entryFamilyText != null && entryFamilyOnOwnLine == null) {
+                            entryFamilyOnOwnLine = !result.isLineEllipsized(result.lineCount - 1)
+                        }
+                    },
                 )
                 if (selected) {
                     val titleLineHeight = with(LocalDensity.current) { titleStyle.lineHeight.toDp() }
@@ -1446,7 +1482,6 @@ private fun MihomoProxyNodeCard(
                 testing = testing,
                 enabled = delayTestEnabled,
                 compact = compact,
-                entryFamilies = entryFamilies,
                 onClick = onDelayTest,
             )
         }
@@ -1475,7 +1510,6 @@ private fun ProtocolDelayLine(
     enabled: Boolean,
     compact: Boolean,
     onClick: () -> Unit,
-    entryFamilies: Set<AddressFamily>? = null,
 ) {
     val delayText = when {
         testing -> ""
@@ -1484,11 +1518,6 @@ private fun ProtocolDelayLine(
         delayStatus == null || delay == null -> stringResource(R.string.mihomo_proxies_delay_not_tested)
         else -> "$delay ms"
     }.trim()
-    val ipv4Label = stringResource(R.string.common_ipv4)
-    val ipv6Label = stringResource(R.string.common_ipv6)
-    val entryFamilyText = remember(entryFamilies, ipv4Label, ipv6Label) {
-        entryConnectionFamilyText(entryFamilies, ipv4Label, ipv6Label)
-    }
     val viewConfiguration = LocalViewConfiguration.current
     val chipTouchTargetViewConfiguration = remember(viewConfiguration) {
         object : ViewConfiguration by viewConfiguration {
@@ -1533,24 +1562,6 @@ private fun ProtocolDelayLine(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-            }
-            if (entryFamilyText != null) {
-                Text(
-                    text = entryFamilyText,
-                    modifier = Modifier.padding(end = 6.dp),
-                    style = if (compact) {
-                        MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.sp,
-                            lineHeight = 14.sp,
-                        )
-                    } else {
-                        MaterialTheme.typography.labelSmall
-                    },
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
             Box(
                 modifier = Modifier.padding(end = 8.dp).height(24.dp),

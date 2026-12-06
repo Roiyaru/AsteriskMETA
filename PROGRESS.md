@@ -251,6 +251,12 @@
     `entryConnectionFamilyText`（`IPv4/IPv6` 文本）供两页共用；
     `AndroidNetworkMonitor.probeNetworkEgressFamilies()` 直连探测出口族。
     新增单测 `EntryConnectionFamiliesTest`（交集与显示文本全分支）。
+- **第十三轮（标签排版：从底部行移到节点名下方）**：用户反馈标签功能正常但底部行拥挤，
+  要求标签移到节点名字下方——名字只占一行时标签独占名字下方一行；名字太长折到第二行
+  时标签接在名字尾部（同一行）。实现：标题 Text 用 AnnotatedString 混排，首帧按
+  「标签独占行」渲染，`onTextLayout` 检测末行省略号（= 名字折行/超长）后改用不换行空格
+  行内拼接（标签始终贴住名字尾部，不会被挤到不可见的第三行）；`ProtocolDelayLine`
+  移除标签渲染，底部行只剩 协议 | 供应商 | 延迟。首页「当前节点」标签位置不变。
 
 ## 2026-12-02：全局绕过私有网络
 
