@@ -11,7 +11,8 @@ import app.modes.RunModeVpnService
 import app.modes.isRootRunMode
 import engine.mihomo.hasUsableMihomoProfile
 import engine.mihomo.loadMihomoProfileObject
-import engine.mihomo.mihomoProxyServers
+import engine.mihomo.mihomoProxyEntries
+import engine.mihomo.MihomoProxyEntry
 import engine.mihomo.mihomoLogLevelName
 import engine.mihomo.mihomoControlConfig
 import engine.mihomo.mihomoControllerSocket
@@ -659,11 +660,14 @@ internal class MihomoRuntimeRepository(
     }
 
     suspend fun proxyEntryHosts(appState: AppState, node: MihomoProxyNodeId): List<String> =
+        proxyEntryEndpoints(appState, node).map(MihomoProxyEntry::host).distinct()
+
+    suspend fun proxyEntryEndpoints(appState: AppState, node: MihomoProxyNodeId): List<MihomoProxyEntry> =
         withContext(Dispatchers.IO) {
             if (node.fallbackGroupName != null) return@withContext emptyList()
             val file = publishedProfileFile()
             val profile = file.readText().loadMihomoProfileObject() ?: return@withContext emptyList()
-            profile.mihomoProxyServers(
+            profile.mihomoProxyEntries(
                 nodeName = node.name,
                 providerName = node.providerName,
                 dataDir = checkNotNull(file.parentFile),

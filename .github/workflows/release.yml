@@ -107,7 +107,7 @@ jobs:
 
           sed -i 's|const val PACKAGE_NAME = "org\.asterisk\.zcc\.ameta"|const val PACKAGE_NAME = "org.asterisk.zcc.ameta.pre"|' "$file"
           sed -i "s|const val VERSION_NAME = \"[^\"]*\"|const val VERSION_NAME = \"$pre_version\"|" "$file"
-          sed -i 's|<string name="app_name">AsteriskMETA</string>|<string name="app_name">AsteriskMETA Pre</string>|' \
+          sed -i 's|<string name="app_name">AsteriskMETA</string>|<string name="app_name">AsteriskMETA Dev</string>|' \
             app/src/main/res/values/strings.xml app/src/main/res/values-zh-rCN/strings.xml
           grep -nE 'VERSION_NAME|PACKAGE_NAME' "$file" | head -n 3
           grep -n 'name="app_name"' app/src/main/res/values*/strings.xml
@@ -510,26 +510,24 @@ jobs:
             echo
 
             if [ -s .github/release-notes-intro.md ]; then
+              # The curated notes describe this work only; upstream commits are not listed.
               cat .github/release-notes-intro.md
-              echo
-            fi
-
-            if [ -n "$previous_tag" ]; then
-              echo "### Changes since $previous_tag"
-              echo
-              echo "[Compare $previous_tag...$TAG_NAME](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/compare/${previous_tag}...${TAG_NAME})"
             else
-              echo "### Changes"
-            fi
-            echo
-
-            if [ -s "$tmp_changes" ]; then
-              cat "$tmp_changes"
+              if [ -n "$previous_tag" ]; then
+                echo "### Changes since $previous_tag"
+                echo
+                echo "[Compare $previous_tag...$TAG_NAME](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/compare/${previous_tag}...${TAG_NAME})"
+              else
+                echo "### Changes"
+              fi
               echo
-            else
-              echo "- No commit changes found."
-            fi
 
+              if [ -s "$tmp_changes" ]; then
+                cat "$tmp_changes"
+              else
+                echo "- No commit changes found."
+              fi
+            fi
             echo
             echo "### APK artifacts"
             echo

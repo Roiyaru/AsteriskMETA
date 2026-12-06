@@ -12,14 +12,18 @@
 - 保留的 fork 差异仅限构建与分发：`settings.gradle.kts` 的 `kernelRepoDir`、`app/build.gradle.kts`
   的 `-Pabi` 与 junit 测试依赖、CI/发布工作流、`signing/` 测试证书、README、PROGRESS。
 - 新功能：代理页「选择最终出口节点」处，仅在当前选中的出口节点卡片上显示入口地址族
-  （`IPv4` / `IPv6` / `IPv4/IPv6`）。组条目（Selector/URLTest/Balance 等）与未选中节点不显示。
-- 实现：`AndroidNetworkMonitor.resolveEntryFamilies`（复用既有入口地址解析，底层非 VPN 网络解析域名）、
-  `NetworkModels.entryAddressFamilies`（纯函数，含单测 `EntryAddressFamiliesTest`）、
-  `MonitoringRepository.resolveEntryFamilies`、`MihomoProxyListReducer.isMihomoProxyGroupNode`、
-  `MihomoProxyPage` 中按当前分组选中节点解析并传入 `ProtocolDelayLine`。
-- 判定边界：入口服务器为字面 IP 时直接判定；域名为双栈时显示 `IPv4/IPv6`（核心按 happy-eyeballs 拨号，
-  应用侧无法得知实际使用的那一条）；解析不到或无入口信息时不显示。仅在代理运行时解析。
-- pre-release 说明改为读取 `.github/release-notes-intro.md`，保证发布内容即本次工作主要内容。
+  （`IPv4` 或 `IPv6`，只显示一个）。组条目（Selector/URLTest/Balance 等）与未选中节点不显示。
+- 实现：`AndroidNetworkMonitor.resolveEntryFamily`（显式 `ip-version` → 单一解析族 → 双栈时对入口端口
+  连接测速取先连通者；走底层非 VPN 网络，TCP 超时 3s）、`NetworkModels.entryAddressFamilies`（纯函数，
+  含单测 `EntryAddressFamiliesTest`）、`MonitoringRepository.resolveEntryFamily`、
+  `MihomoProxyListReducer.isMihomoProxyGroupNode`、`MihomoProxyPage` 按当前分组选中节点解析后传入
+  `ProtocolDelayLine`。入口信息扩展为 `MihomoProxyEntry(host, port, ipVersion)`
+  （`mihomoProxyEntries` / `mihomoProviderShareLinkEntry`，旧 `mihomoProxyServers`、
+  `mihomoProviderShareLinkServer` 已删除，`proxyEntryHosts` 由 endpoints 映射）。
+- pre-release 说明：`.github/release-notes-intro.md` 存在时，release notes 只输出该文件内容，不再附带
+  上游提交列表；pre 包应用名改为 `AsteriskMETA Dev`（包名仍为 `org.asterisk.zcc.ameta.pre`）。
+- 踩坑：首版把双栈显示成 `IPv4/IPv6`，用户要求只显示主要流量实际走的那一个；
+  CI 单测曾抓出 `linkedSetOf` 保序导致 `IPv6/IPv4` 的顺序问题（`9cc1d7b` 前已修）。
 
 ## 2026-12-02：全局绕过私有网络
 

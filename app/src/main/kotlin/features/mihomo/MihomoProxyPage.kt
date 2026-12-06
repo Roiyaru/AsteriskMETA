@@ -473,7 +473,7 @@ fun MihomoProxyPage(
             ?: MihomoProxyNodeId(currentName)
         if (isMihomoProxyGroupNode(proxies, id)) emptySet() else setOf(id)
     }
-    val exitNodeFamilies = remember { mutableStateMapOf<MihomoProxyNodeId, Set<AddressFamily>>() }
+    val exitNodeFamilies = remember { mutableStateMapOf<MihomoProxyNodeId, AddressFamily>() }
     LaunchedEffect(
         selectedExitNodeIds,
         appState.selectedMihomoProfileId,
@@ -485,10 +485,12 @@ fun MihomoProxyPage(
             .forEach { id -> exitNodeFamilies.remove(id) }
         if (!appState.proxyRunning) return@LaunchedEffect
         selectedExitNodeIds.forEach { id ->
-            exitNodeFamilies[id] = runCatching {
-                val hosts = services.mihomoRuntime.proxyEntryHosts(appState, id)
-                if (hosts.isEmpty()) emptySet() else services.monitoring.resolveEntryFamilies(hosts)
-            }.getOrDefault(emptySet())
+            exitNodeFamilies.remove(id)
+            val family = runCatching {
+                val entries = services.mihomoRuntime.proxyEntryEndpoints(appState, id)
+                if (entries.isEmpty()) null else services.monitoring.resolveEntryFamily(entries)
+            }.getOrNull()
+            if (family != null) exitNodeFamilies[id] = family
         }
     }
 
@@ -714,7 +716,7 @@ fun MihomoProxyPage(
                                         compact = columns > 1,
                                         testing = testingTarget == MihomoDelayTarget.Node(node.id) ||
                                             node.id in allTestingPending,
-                                        entryFamilies = exitNodeFamilies[node.id],
+                                        entryFamily = exitNodeFamilies[node.id],
                                         onSelect = { selectProxy(group, node) },
                                         onDelayTest = { testProxy(node) },
                                         modifier = Modifier.fillMaxWidth(),
@@ -841,7 +843,7 @@ fun MihomoProxyPage(
                                         compact = columns > 1,
                                         testing = testingTarget == MihomoDelayTarget.Node(node.id) ||
                                             node.id in allTestingPending,
-                                        entryFamilies = exitNodeFamilies[node.id],
+                                        entryFamily = exitNodeFamilies[node.id],
                                         onSelect = { selectProxy(group, node) },
                                         onDelayTest = { testProxy(node) },
                                     )
@@ -1373,7 +1375,7 @@ private fun MihomoProxyNodeCard(
     onSelect: () -> Unit,
     onDelayTest: () -> Unit,
     modifier: Modifier = Modifier,
-    entryFamilies: Set<AddressFamily>? = null,
+    entryFamily: AddressFamily? = null,
 ) {
     val content: @Composable () -> Unit = {
         Column(
@@ -1430,7 +1432,7 @@ private fun MihomoProxyNodeCard(
                 enabled = delayTestEnabled,
                 compact = compact,
                 // Only the selected exit node carries the entry address family.
-                entryFamilies = entryFamilies.takeIf { selected },
+                entryFamily = entryFamily.takeIf { selected },
                 onClick = onDelayTest,
             )
         }
@@ -1459,7 +1461,7 @@ private fun ProtocolDelayLine(
     enabled: Boolean,
     compact: Boolean,
     onClick: () -> Unit,
-    entryFamilies: Set<AddressFamily>? = null,
+    entryFamily: AddressFamily? = null,
 ) {
     val delayText = when {
         testing -> ""
@@ -1468,16 +1470,8 @@ private fun ProtocolDelayLine(
         delayStatus == null || delay == null -> stringResource(R.string.mihomo_proxies_delay_not_tested)
         else -> "$delay ms"
     }.trim()
-    val ipv4Label = stringResource(R.string.common_ipv4)
-    val ipv6Label = stringResource(R.string.common_ipv6)
-    val entryFamilyText = remember(entryFamilies, ipv4Label, ipv6Label) {
-        entryFamilies.orEmpty().let { families ->
-            val labels = buildList {
-                if (AddressFamily.Ipv4 in families) add(ipv4Label)
-                if (AddressFamily.Ipv6 in families) add(ipv6Label)
-            }
-            labels.takeIf { it.isNotEmpty() }?.joinToString("/")
-        }
+    val entryFamilyText = entryFamily?.let { family ->
+        stringResource(if (family == AddressFamily.Ipv4) R.string.common_ipv4 else R.string.common_ipv6)
     }
     val viewConfiguration = LocalViewConfiguration.current
     val chipTouchTargetViewConfiguration = remember(viewConfiguration) {

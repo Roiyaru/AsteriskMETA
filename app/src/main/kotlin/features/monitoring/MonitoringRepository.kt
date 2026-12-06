@@ -8,6 +8,7 @@ import android.os.SystemClock
 import app.modes.RunModeVpnService
 import app.modes.isRootRunMode
 import data.AndroidAppStateStore
+import engine.mihomo.MihomoProxyEntry
 import engine.mihomo.raw.loadSelectedRawConfig
 import engine.mihomo.raw.usesRawMihomoConfig
 import engine.mihomo.runtime.MihomoConnection
@@ -199,9 +200,9 @@ internal class MonitoringRepository(
 
     suspend fun probeProxyEntry(hosts: List<String>, family: AddressFamily?) = networkMonitor.probeProxyEntry(hosts, family)
 
-    /** Address families the given proxy entry hosts resolve to; empty when nothing resolves. */
-    suspend fun resolveEntryFamilies(hosts: List<String>): Set<AddressFamily> =
-        networkMonitor.resolveEntryFamilies(hosts)
+    /** The address family the proxy entry connection uses; null when it cannot be determined. */
+    suspend fun resolveEntryFamily(entries: List<MihomoProxyEntry>): AddressFamily? =
+        networkMonitor.resolveEntryFamily(entries)
 
     fun refreshPublicNetworkProbe(family: AddressFamily? = null) {
         if (!networkPageWasVisible) return

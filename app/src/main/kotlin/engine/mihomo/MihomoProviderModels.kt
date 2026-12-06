@@ -76,14 +76,20 @@ internal fun String.hasMihomoProviders(): Boolean {
     }
 }
 
-internal fun Map<String, Any?>.mihomoProxyServers(
+internal data class MihomoProxyEntry(
+    val host: String,
+    val port: Int? = null,
+    val ipVersion: String = "",
+)
+
+internal fun Map<String, Any?>.mihomoProxyEntries(
     nodeName: String,
     providerName: String?,
     dataDir: File,
     rootRuntime: Boolean,
     profileAgeSecretKey: String,
-): List<String> {
-    if (providerName == null) return mihomoServersIn(this["proxies"], nodeName)
+): List<MihomoProxyEntry> {
+    if (providerName == null) return mihomoEntriesIn(this["proxies"], nodeName)
     val provider = this["proxy-providers"].asProviderMap()[providerName]
         .asProviderMap().normalizedProviderMap()
     val override = provider["override"].asProviderMap()
@@ -95,7 +101,7 @@ internal fun Map<String, Any?>.mihomoProxyServers(
         return emptyList()
     }
     val originalName = nodeName.removeSurrounding(prefix, suffix)
-    if (provider["type"] == "inline") return mihomoServersIn(provider["payload"], originalName)
+    if (provider["type"] == "inline") return mihomoEntriesIn(provider["payload"], originalName)
     val root = dataDir.canonicalFile.toPath()
     val file = provider.providerFileCandidates(dataDir, MihomoProviderType.Proxy, rootRuntime)
         .map { it.canonicalFile }
@@ -104,21 +110,32 @@ internal fun Map<String, Any?>.mihomoProxyServers(
     val content = MihomoBridge.decryptAge(file.readText(), key.takeIf(String::isNotBlank))
     val proxies = runCatching { content.loadMihomoProfileObject()?.get("proxies") }.getOrNull()
     return if (proxies != null) {
-        mihomoServersIn(proxies, originalName)
+        mihomoEntriesIn(proxies, originalName)
     } else {
-        listOfNotNull(content.mihomoProviderShareLinkServer(originalName))
+        listOfNotNull(content.mihomoProviderShareLinkEntry(originalName))
     }
 }
 
-private fun mihomoServersIn(proxies: Any?, nodeName: String): List<String> {
+private fun mihomoEntriesIn(proxies: Any?, nodeName: String): List<MihomoProxyEntry> {
     val proxy = (proxies as? List<*>).orEmpty().asSequence()
         .map { it.asProviderMap().normalizedProviderMap() }
         .firstOrNull { it["name"] == nodeName } ?: return emptyList()
     val peers = proxy["peers"] as? List<*>
     if (proxy["type"] == "wireguard" && !peers.isNullOrEmpty()) {
-        return peers.mapNotNull { it.asProviderMap()["server"].asProviderTextOrNull() }.distinct()
+        return peers.mapNotNull { it.asProviderMap().toMihomoProxyEntry() }
+            .distinctBy { entry -> entry.host to entry.port }
     }
-    return listOfNotNull(proxy["server"].asProviderTextOrNull())
+    return listOfNotNull(proxy.toMihomoProxyEntry())
+}
+
+private fun Map<*, *>.toMihomoProxyEntry(): MihomoProxyEntry? {
+    val host = this["server"].asProviderTextOrNull() ?: return null
+    val port = when (val value = this["port"]) {
+        is Number -> value.toInt()
+        is String -> value.trim().toIntOrNull()
+        else -> null
+    }?.takeIf { it in 1..65535 }
+    return MihomoProxyEntry(host = host, port = port, ipVersion = this["ip-version"].asProviderTextOrNull().orEmpty())
 }
 
 internal fun String.mihomoRemoteProviderFiles(
