@@ -199,6 +199,10 @@ internal class MonitoringRepository(
 
     suspend fun probeProxyEntry(hosts: List<String>, family: AddressFamily?) = networkMonitor.probeProxyEntry(hosts, family)
 
+    /** Address families the given proxy entry hosts resolve to; empty when nothing resolves. */
+    suspend fun resolveEntryFamilies(hosts: List<String>): Set<AddressFamily> =
+        networkMonitor.resolveEntryFamilies(hosts)
+
     fun refreshPublicNetworkProbe(family: AddressFamily? = null) {
         if (!networkPageWasVisible) return
         startPublicNetworkProbe(family)

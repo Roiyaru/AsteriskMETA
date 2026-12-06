@@ -509,6 +509,11 @@ jobs:
             echo "- Version code: $VERSION_CODE"
             echo
 
+            if [ -s .github/release-notes-intro.md ]; then
+              cat .github/release-notes-intro.md
+              echo
+            fi
+
             if [ -n "$previous_tag" ]; then
               echo "### Changes since $previous_tag"
               echo

@@ -47,25 +47,38 @@ internal class AndroidNetworkMonitor(context: Context) {
 
     suspend fun probeProxyEntry(hosts: List<String>, family: AddressFamily?): List<PublicAddressProbeResult> {
         val addresses = withContext(Dispatchers.IO) {
-            val underlying = networks.snapshot().firstOrNull { network ->
-                connectivityManager.getNetworkCapabilities(network)?.let { capabilities ->
-                    capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                        !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
-                } == true
-            }
-            hosts.flatMap { host ->
-                val name = host.trim().removeSurrounding("[", "]")
-                if (name.isEmpty()) return@flatMap emptyList()
-                runCatching {
-                    if (isIpv4Address(name) || isIpv6Address(name)) listOf(InetAddress.getByName(name))
-                    else (underlying?.getAllByName(name) ?: InetAddress.getAllByName(name)).toList()
-                }.getOrDefault(emptyList())
-            }.distinct().filter { address ->
-                family == null || (address is Inet4Address) == (family == AddressFamily.Ipv4)
-            }
+            resolveEntryAddresses(hosts, family)
         }
         return coroutineScope {
             addresses.map { address -> async { entryProbeClient.lookupOwnership(address) } }.awaitAll()
+        }
+    }
+
+    /**
+     * Address families the proxy entry hosts resolve to on the underlying network. The proxy
+     * page shows it for the selected exit node so the user can tell whether the current server
+     * connection is established over IPv4 or IPv6.
+     */
+    suspend fun resolveEntryFamilies(hosts: List<String>): Set<AddressFamily> = withContext(Dispatchers.IO) {
+        entryAddressFamilies(resolveEntryAddresses(hosts, family = null))
+    }
+
+    private fun resolveEntryAddresses(hosts: List<String>, family: AddressFamily?): List<InetAddress> {
+        val underlying = networks.snapshot().firstOrNull { network ->
+            connectivityManager.getNetworkCapabilities(network)?.let { capabilities ->
+                capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            } == true
+        }
+        return hosts.flatMap { host ->
+            val name = host.trim().removeSurrounding("[", "]")
+            if (name.isEmpty()) return@flatMap emptyList()
+            runCatching {
+                if (isIpv4Address(name) || isIpv6Address(name)) listOf(InetAddress.getByName(name))
+                else (underlying?.getAllByName(name) ?: InetAddress.getAllByName(name)).toList()
+            }.getOrDefault(emptyList())
+        }.distinct().filter { address ->
+            family == null || (address is Inet4Address) == (family == AddressFamily.Ipv4)
         }
     }
 }

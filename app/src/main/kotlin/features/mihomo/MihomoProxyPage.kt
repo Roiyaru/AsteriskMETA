@@ -50,6 +50,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -130,6 +131,7 @@ import engine.mihomo.runtime.canStartSharedProxyDelayTest
 import engine.mihomo.runtime.canShareProxyDelay
 import engine.mihomo.runtime.delayTestingNodeIds
 import engine.mihomo.runtime.individualDelayTests
+import features.monitoring.network.AddressFamily
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -461,6 +463,35 @@ fun MihomoProxyPage(
         }
     }
 
+    // Only the node currently selected as the exit node in the group being viewed reports its
+    // entry address family; group entries and unselected nodes never do.
+    val selectedExitNodeIds = remember(selectedGroup, pendingSelections) {
+        val group = selectedGroup ?: return@remember emptySet<MihomoProxyNodeId>()
+        val currentName = pendingSelections[group.name] ?: group.now
+        if (currentName.isBlank()) return@remember emptySet()
+        val id = group.all.firstOrNull { member -> member.name == currentName }
+            ?: MihomoProxyNodeId(currentName)
+        if (isMihomoProxyGroupNode(proxies, id)) emptySet() else setOf(id)
+    }
+    val exitNodeFamilies = remember { mutableStateMapOf<MihomoProxyNodeId, Set<AddressFamily>>() }
+    LaunchedEffect(
+        selectedExitNodeIds,
+        appState.selectedMihomoProfileId,
+        selectedProfile?.contentSha256,
+        appState.runMode,
+        appState.proxyRunning,
+    ) {
+        exitNodeFamilies.keys.filter { id -> id !in selectedExitNodeIds }
+            .forEach { id -> exitNodeFamilies.remove(id) }
+        if (!appState.proxyRunning) return@LaunchedEffect
+        selectedExitNodeIds.forEach { id ->
+            exitNodeFamilies[id] = runCatching {
+                val hosts = services.mihomoRuntime.proxyEntryHosts(appState, id)
+                if (hosts.isEmpty()) emptySet() else services.monitoring.resolveEntryFamilies(hosts)
+            }.getOrDefault(emptySet())
+        }
+    }
+
     AsteriskScaffold(
         topBar = {
             Column {
@@ -683,6 +714,7 @@ fun MihomoProxyPage(
                                         compact = columns > 1,
                                         testing = testingTarget == MihomoDelayTarget.Node(node.id) ||
                                             node.id in allTestingPending,
+                                        entryFamilies = exitNodeFamilies[node.id],
                                         onSelect = { selectProxy(group, node) },
                                         onDelayTest = { testProxy(node) },
                                         modifier = Modifier.fillMaxWidth(),
@@ -809,6 +841,7 @@ fun MihomoProxyPage(
                                         compact = columns > 1,
                                         testing = testingTarget == MihomoDelayTarget.Node(node.id) ||
                                             node.id in allTestingPending,
+                                        entryFamilies = exitNodeFamilies[node.id],
                                         onSelect = { selectProxy(group, node) },
                                         onDelayTest = { testProxy(node) },
                                     )
@@ -1340,6 +1373,7 @@ private fun MihomoProxyNodeCard(
     onSelect: () -> Unit,
     onDelayTest: () -> Unit,
     modifier: Modifier = Modifier,
+    entryFamilies: Set<AddressFamily>? = null,
 ) {
     val content: @Composable () -> Unit = {
         Column(
@@ -1395,6 +1429,8 @@ private fun MihomoProxyNodeCard(
                 testing = testing,
                 enabled = delayTestEnabled,
                 compact = compact,
+                // Only the selected exit node carries the entry address family.
+                entryFamilies = entryFamilies.takeIf { selected },
                 onClick = onDelayTest,
             )
         }
@@ -1423,6 +1459,7 @@ private fun ProtocolDelayLine(
     enabled: Boolean,
     compact: Boolean,
     onClick: () -> Unit,
+    entryFamilies: Set<AddressFamily>? = null,
 ) {
     val delayText = when {
         testing -> ""
@@ -1431,6 +1468,17 @@ private fun ProtocolDelayLine(
         delayStatus == null || delay == null -> stringResource(R.string.mihomo_proxies_delay_not_tested)
         else -> "$delay ms"
     }.trim()
+    val ipv4Label = stringResource(R.string.common_ipv4)
+    val ipv6Label = stringResource(R.string.common_ipv6)
+    val entryFamilyText = remember(entryFamilies, ipv4Label, ipv6Label) {
+        entryFamilies.orEmpty().let { families ->
+            val labels = buildList {
+                if (AddressFamily.Ipv4 in families) add(ipv4Label)
+                if (AddressFamily.Ipv6 in families) add(ipv6Label)
+            }
+            labels.takeIf { it.isNotEmpty() }?.joinToString("/")
+        }
+    }
     val viewConfiguration = LocalViewConfiguration.current
     val chipTouchTargetViewConfiguration = remember(viewConfiguration) {
         object : ViewConfiguration by viewConfiguration {
@@ -1475,6 +1523,24 @@ private fun ProtocolDelayLine(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+            }
+            if (entryFamilyText != null) {
+                Text(
+                    text = entryFamilyText,
+                    modifier = Modifier.padding(end = 6.dp),
+                    style = if (compact) {
+                        MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            lineHeight = 14.sp,
+                        )
+                    } else {
+                        MaterialTheme.typography.labelSmall
+                    },
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
             Box(
                 modifier = Modifier.padding(end = 8.dp).height(24.dp),

@@ -1,6 +1,25 @@
 # PROGRESS.md
 
-最后更新：2026-12-02 01:45（本地时间）
+最后更新：2026-12-06 18:40（本地时间）
+
+## 2026-12-06：出口节点显示 IPv4/IPv6 + 合并上游新基线
+
+- 基线：先合并 `upstream/main`（`c625ecc`）到 `main`，合并提交 `d4a5137`。
+- 合并时按上游实现收敛：上游已自带仅限 VPN Service 的私有地址绕过（`b89ce9c` + `effcce2`，
+  `PrivateAddressRoutes` / `VpnRoutes`），因此删除 fork 重复的 `PrivateNetworkRoutes`、
+  `PrivateNetworkRoutesTest`、`globalBypassPrivateNetwork` 及其设置/备份/字符串条目。
+  合并后 `app/src`、`asteriskd`、`bpf2socks`、`bpfmatcher`、`hevtun`、`enhance` 与上游完全一致。
+- 保留的 fork 差异仅限构建与分发：`settings.gradle.kts` 的 `kernelRepoDir`、`app/build.gradle.kts`
+  的 `-Pabi` 与 junit 测试依赖、CI/发布工作流、`signing/` 测试证书、README、PROGRESS。
+- 新功能：代理页「选择最终出口节点」处，仅在当前选中的出口节点卡片上显示入口地址族
+  （`IPv4` / `IPv6` / `IPv4/IPv6`）。组条目（Selector/URLTest/Balance 等）与未选中节点不显示。
+- 实现：`AndroidNetworkMonitor.resolveEntryFamilies`（复用既有入口地址解析，底层非 VPN 网络解析域名）、
+  `NetworkModels.entryAddressFamilies`（纯函数，含单测 `EntryAddressFamiliesTest`）、
+  `MonitoringRepository.resolveEntryFamilies`、`MihomoProxyListReducer.isMihomoProxyGroupNode`、
+  `MihomoProxyPage` 中按当前分组选中节点解析并传入 `ProtocolDelayLine`。
+- 判定边界：入口服务器为字面 IP 时直接判定；域名为双栈时显示 `IPv4/IPv6`（核心按 happy-eyeballs 拨号，
+  应用侧无法得知实际使用的那一条）；解析不到或无入口信息时不显示。仅在代理运行时解析。
+- pre-release 说明改为读取 `.github/release-notes-intro.md`，保证发布内容即本次工作主要内容。
 
 ## 2026-12-02：全局绕过私有网络
 

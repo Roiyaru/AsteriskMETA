@@ -10,11 +10,24 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import java.net.Inet4Address
+import java.net.Inet6Address
+import java.net.InetAddress
 
 internal enum class AddressFamily {
     Ipv4,
     Ipv6,
 }
+
+/** Address families the given addresses belong to, in IPv4-then-IPv6 order. */
+internal fun entryAddressFamilies(addresses: List<InetAddress>): Set<AddressFamily> =
+    addresses.mapNotNullTo(linkedSetOf()) { address ->
+        when (address) {
+            is Inet4Address -> AddressFamily.Ipv4
+            is Inet6Address -> AddressFamily.Ipv6
+            else -> null
+        }
+    }
 
 internal enum class NetworkTransport {
     None,
