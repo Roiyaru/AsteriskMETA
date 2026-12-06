@@ -5,8 +5,6 @@ package features.monitoring.network
 
 import engine.network.isIpv4Address
 import engine.network.isIpv6Address
-import engine.network.CoreSocketEndpoint
-import engine.mihomo.MihomoProxyEntry
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -28,36 +26,6 @@ internal fun entryAddressFamilies(addresses: List<InetAddress>): Set<AddressFami
     if (addresses.any { address -> address is Inet6Address }) families += AddressFamily.Ipv6
     return families
 }
-
-/**
- * The address family of the live connection to a proxy entry server, or null when the core has no
- * connection to it. Only real connections count: every entry must already carry a literal address
- * resolved by the core itself, so nothing is derived from local resolution or from the configured
- * address. When live connections to the entry server use both families at once, the family carrying
- * more of them is the main one; an even split has no main family and reports nothing.
- */
-internal fun selectEntryFamily(
-    entries: List<MihomoProxyEntry>,
-    sockets: List<CoreSocketEndpoint>,
-): AddressFamily? {
-    val matched = entries.flatMap { entry ->
-        val port = entry.port ?: return@flatMap emptyList<CoreSocketEndpoint>()
-        val literal = entry.host.takeIf { host -> isIpv4Address(host) || isIpv6Address(host) }
-            ?.let { host -> runCatching { InetAddress.getByName(host) }.getOrNull() }
-            ?: return@flatMap emptyList<CoreSocketEndpoint>()
-        sockets.filter { socket ->
-            socket.remotePort == port && socket.remoteAddress == literal
-        }
-    }.distinct()
-    if (matched.isEmpty()) return null
-    val counts = matched.groupingBy { socket -> entryAddressFamily(socket.remoteAddress) }.eachCount()
-    val top = counts.maxByOrNull { (_, count) -> count } ?: return null
-    val runnerUpCount = counts.filterKeys { family -> family != top.key }.values.maxOrNull() ?: 0
-    return top.key.takeIf { top.value > runnerUpCount }
-}
-
-private fun entryAddressFamily(address: InetAddress): AddressFamily =
-    if (address is Inet6Address) AddressFamily.Ipv6 else AddressFamily.Ipv4
 
 internal enum class NetworkTransport {
     None,

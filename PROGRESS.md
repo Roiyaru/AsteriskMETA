@@ -113,6 +113,22 @@
     变化清空；只有已建立套接字才能命中匹配，陈旧并集成员不造成假阳性）。
   - 判定依据不变：只认核心进程到所选节点入口服务器的真实已建立连接，不使用本地 DNS 解析、
     本机测速或配置里的 `ip-version`；无连接/无法匹配不显示，主要流量走哪个显示哪个。
+- **第八轮（688 仍无标签：按用户要求回滚对照测试，689）**：
+  - 用户指令：回滚到 12-06 19:14 反馈「test包我试了可以」的那版（`5ceef3b`+`631f2d7`，
+    run `47641233369`，versionCode 678）重新构建对照测试。该版显示正常但判定用本地 DNS
+    （违反红线），已获用户确认作显示链路对照。
+  - 回滚内容：`git checkout 631f2d7 --` 恢复 11 个功能文件（MihomoProviderModels、
+    MihomoProviderShareLinks、MihomoControlClient、MihomoRuntimeRepository、
+    AsteriskVpnService、AsteriskVpnServiceIntent、MihomoProxyPage、MonitoringRepository、
+    AndroidNetworkMonitor、NetworkModels、AndroidNetworks），删除重写期新增的 5 个文件
+    （CoreSockets.kt、VpnCoreSockets.kt、MihomoProxyEntriesTest、CoreSocketsTest、
+    SelectEntryFamilyTest）；release.yml（应用名 Dev、说明只写本次工作）与 ci-job.log 清理保留。
+  - 回滚后逻辑（`5ceef3b` 原文）：字面地址直接分类，域名在底层（非 VPN）网络本地 DNS 解析
+    后按返回地址分类，双栈显示 `IPv4/IPv6`（`631f2d7` 固定 IPv4 优先排序）；显示范围不变。
+  - 对照意义：本包显示正常 → 显示链路（UI/渲染/轮询）无问题，断点在重写版「真实连接」检测
+    链路（套接字采样或匹配）；仍不显示 → 环境或 UI 层另有问题。
+  - 时间线勘误：683 破坏点是 `294ec72`+`17d266e`（红线重写「只认真实连接」），
+    非 `631f2d7`；678（run 47641233369）验证过显示链路是好的。
 
 ## 2026-12-02：全局绕过私有网络
 

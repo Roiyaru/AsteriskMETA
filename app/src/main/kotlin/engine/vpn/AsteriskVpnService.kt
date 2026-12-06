@@ -25,7 +25,6 @@ import app.modes.ProxyAppListModeGlobal
 import app.modes.ProxyAppListModeWhitelist
 import androidx.core.app.NotificationCompat
 import engine.proxy.LocalProxyLoopbackAddress
-import engine.network.CoreSocketEndpoint
 import engine.vpn.hevtun.HevTunRuntime
 import features.boot.VpnResumeReceiver
 import features.logs.AndroidAppLogger
@@ -84,12 +83,6 @@ class AsteriskVpnService : VpnService() {
         if (intent?.action == AsteriskVpnServiceIntents.ACTION_QUERY_PROCESS_STATS) {
             val isRunning = running
             reply?.sendProcessStats(if (isRunning) VpnProcessStats.sampleCurrentProcess() else null)
-            if (!isRunning && !lifecycleRequested) stopSelf(startId)
-            return START_NOT_STICKY
-        }
-        if (intent?.action == AsteriskVpnServiceIntents.ACTION_QUERY_CORE_SOCKETS) {
-            val isRunning = running
-            reply?.sendCoreSockets(if (isRunning) sampleCurrentProcessCoreSockets() else null)
             if (!isRunning && !lifecycleRequested) stopSelf(startId)
             return START_NOT_STICKY
         }
@@ -603,12 +596,6 @@ class AsteriskVpnService : VpnService() {
         internal suspend fun queryProcessStats(context: Context): VpnProcessStats? {
             if (!isRunning(context)) return null
             return queryServiceProcessStats(context, ProcessStatsTimeoutMillis)
-        }
-
-        /** Established connections of the core hosted by this service; null when it is not running. */
-        internal suspend fun queryCoreSockets(context: Context): List<CoreSocketEndpoint>? {
-            if (!isRunning(context)) return null
-            return queryServiceCoreSockets(context, ProcessStatsTimeoutMillis)
         }
 
         /** Must match `android:process` of this service in the manifest. */

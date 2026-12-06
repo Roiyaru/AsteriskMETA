@@ -21,10 +21,6 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -49,12 +45,6 @@ internal class AndroidNetworkMonitor(context: Context) {
         return connectivityManager.readLocalNetworkSnapshot(networks.snapshot())
     }
 
-    /** Transport of the underlying (non-VPN) network, re-emitted whenever available networks change. */
-    fun transports(): Flow<NetworkTransport> = networks.versions
-        .map { snapshot().transport }
-        .distinctUntilChanged()
-        .flowOn(Dispatchers.IO)
-
     suspend fun probeProxyEntry(hosts: List<String>, family: AddressFamily?): List<PublicAddressProbeResult> {
         val addresses = withContext(Dispatchers.IO) {
             resolveEntryAddresses(hosts, family)
@@ -64,18 +54,22 @@ internal class AndroidNetworkMonitor(context: Context) {
         }
     }
 
-    private fun underlyingNetwork(): Network? = networks.snapshot().firstOrNull { network ->
-        connectivityManager.getNetworkCapabilities(network)?.let { capabilities ->
-            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
-        } == true
+    /**
+     * Address families the proxy entry hosts resolve to on the underlying network. The proxy
+     * page shows it for the selected exit node so the user can tell whether the current server
+     * connection is established over IPv4 or IPv6.
+     */
+    suspend fun resolveEntryFamilies(hosts: List<String>): Set<AddressFamily> = withContext(Dispatchers.IO) {
+        entryAddressFamilies(resolveEntryAddresses(hosts, family = null))
     }
 
-    private fun resolveEntryAddresses(
-        hosts: List<String>,
-        family: AddressFamily?,
-        underlying: Network? = underlyingNetwork(),
-    ): List<InetAddress> {
+    private fun resolveEntryAddresses(hosts: List<String>, family: AddressFamily?): List<InetAddress> {
+        val underlying = networks.snapshot().firstOrNull { network ->
+            connectivityManager.getNetworkCapabilities(network)?.let { capabilities ->
+                capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            } == true
+        }
         return hosts.flatMap { host ->
             val name = host.trim().removeSurrounding("[", "]")
             if (name.isEmpty()) return@flatMap emptyList()

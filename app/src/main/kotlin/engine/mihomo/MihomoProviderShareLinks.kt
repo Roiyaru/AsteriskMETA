@@ -11,25 +11,22 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlin.io.encoding.Base64
 
-internal fun String.mihomoProviderShareLinkEntry(nameMatches: (String) -> Boolean): MihomoProxyEntry? {
+internal fun String.mihomoProviderShareLinkServer(nodeName: String): String? {
     val links = if ("://" in this) this else trim().decodeProviderBase64() ?: return null
     val occurrences = mutableMapOf<String, Int>()
     for (line in links.lineSequence()) {
-        for ((name, server, port) in line.trimEnd(' ', '\r').providerShareLinkAddresses()) {
+        for ((name, server) in line.trimEnd(' ', '\r').providerShareLinkAddresses()) {
             // Match Mihomo's name allocation before provider filters and fixed prefixes or suffixes.
             val index = occurrences[name] ?: 0
             occurrences[name] = index + 1
             val uniqueName = if (index == 0) name else "$name-${index.toString().padStart(2, '0')}"
-            if (nameMatches(uniqueName)) {
-                val host = server.takeIf(String::isNotBlank) ?: return null
-                return MihomoProxyEntry(host = host, port = port?.takeIf { it in 1..65535 })
-            }
+            if (uniqueName == nodeName) return server.takeIf(String::isNotBlank)
         }
     }
     return null
 }
 
-private data class ProviderShareLinkAddress(val name: String, val server: String, val port: Int? = null)
+private data class ProviderShareLinkAddress(val name: String, val server: String)
 
 private fun String.providerShareLinkAddresses(): List<ProviderShareLinkAddress> {
     val scheme = substringBefore("://").lowercase()
@@ -42,8 +39,7 @@ private fun String.providerShareLinkAddresses(): List<ProviderShareLinkAddress> 
             val label = (json?.get("ps") as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
                 ?: return emptyList()
             val server = (json["add"] as? JsonPrimitive)?.contentOrNull.orEmpty()
-            val port = (json["port"] as? JsonPrimitive)?.contentOrNull?.trim()?.toIntOrNull()
-            return listOf(ProviderShareLinkAddress(label, server, port))
+            return listOf(ProviderShareLinkAddress(label, server))
         }
     }
     if (scheme == "ssr") {
@@ -52,7 +48,7 @@ private fun String.providerShareLinkAddresses(): List<ProviderShareLinkAddress> 
         val fields = decoded.substringBefore("/?").split(':')
         if ("/?" !in decoded || fields.size != 6) return emptyList()
         val label = query["remarks"]?.decodeProviderBase64().orEmpty()
-        return listOf(ProviderShareLinkAddress(label, fields.first(), fields[1].toIntOrNull()))
+        return listOf(ProviderShareLinkAddress(label, fields.first()))
     }
 
     val address = body.substringBefore('#').substringBefore('?').substringBefore('/').substringAfterLast('@')
@@ -83,9 +79,7 @@ private fun String.providerShareLinkAddresses(): List<ProviderShareLinkAddress> 
         val protocols = parameters.getAll("protocol").orEmpty()
         if (ports.size != protocols.size) return emptyList()
         val label = name.ifEmpty { parameters["profile"].orEmpty() }.ifEmpty { server }
-        return ports.zip(protocols) { value, protocol ->
-            ProviderShareLinkAddress("$label:$value/$protocol", server, value.substringBefore('-').toIntOrNull())
-        }
+        return ports.zip(protocols) { value, protocol -> ProviderShareLinkAddress("$label:$value/$protocol", server) }
     }
     val label = if (scheme in ProviderShareLinksNamedByAddress) {
         if (server.isEmpty() || port.isEmpty()) return emptyList()
@@ -93,7 +87,7 @@ private fun String.providerShareLinkAddresses(): List<ProviderShareLinkAddress> 
     } else {
         name
     }
-    return listOf(ProviderShareLinkAddress(label, server, port.toIntOrNull()))
+    return listOf(ProviderShareLinkAddress(label, server))
 }
 
 private fun String.decodeProviderUrlPart(): String? = runCatching { decodeURLPart() }.getOrNull()
