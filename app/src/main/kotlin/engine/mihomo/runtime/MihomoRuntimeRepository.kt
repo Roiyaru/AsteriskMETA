@@ -11,7 +11,8 @@ import app.modes.RunModeVpnService
 import app.modes.isRootRunMode
 import engine.mihomo.hasUsableMihomoProfile
 import engine.mihomo.loadMihomoProfileObject
-import engine.mihomo.mihomoProxyServers
+import engine.mihomo.mihomoProxyEntries
+import engine.mihomo.MihomoProxyEntry
 import engine.mihomo.mihomoLogLevelName
 import engine.mihomo.mihomoControlConfig
 import engine.mihomo.mihomoControllerSocket
@@ -20,6 +21,8 @@ import engine.network.DnsEventsUnavailable
 import engine.network.ProxyIpProbeException
 import engine.network.ProxyIpProbeRequest
 import engine.network.ProxyIpProbeResponse
+import engine.network.isIpv4Address
+import engine.network.isIpv6Address
 import engine.network.readOrCreateProxyIpProbeToken
 import engine.proxy.RuntimeRouteRule
 import engine.mihomo.selectedMihomoProfileOrNull
@@ -659,11 +662,14 @@ internal class MihomoRuntimeRepository(
     }
 
     suspend fun proxyEntryHosts(appState: AppState, node: MihomoProxyNodeId): List<String> =
+        proxyEntryEndpoints(appState, node).map(MihomoProxyEntry::host).distinct()
+
+    suspend fun proxyEntryEndpoints(appState: AppState, node: MihomoProxyNodeId): List<MihomoProxyEntry> =
         withContext(Dispatchers.IO) {
             if (node.fallbackGroupName != null) return@withContext emptyList()
             val file = publishedProfileFile()
             val profile = file.readText().loadMihomoProfileObject() ?: return@withContext emptyList()
-            profile.mihomoProxyServers(
+            profile.mihomoProxyEntries(
                 nodeName = node.name,
                 providerName = node.providerName,
                 dataDir = checkNotNull(file.parentFile),
@@ -671,6 +677,65 @@ internal class MihomoRuntimeRepository(
                 profileAgeSecretKey = appState.selectedMihomoProfileOrNull()?.ageSecretKey.orEmpty(),
             )
         }
+
+    /**
+     * The same entry endpoints with hostname servers mapped to the addresses the running core
+     * resolves for them through its own DNS, so live sockets can be attributed to the entry server
+     * exactly. Endpoints whose hostnames the core cannot resolve are dropped: nothing is ever
+     * inferred from local DNS.
+     *
+     * The core's `/dns/query` may return a rotating subset of the entry host's records while the
+     * dialer resolves another subset upstream, so every round's answers are unioned per host for
+     * the lifetime of the runtime; only a socket that is actually established can match, so stale
+     * union members cannot create false positives.
+     */
+    suspend fun resolveProxyEntryEndpoints(appState: AppState, entries: List<MihomoProxyEntry>): List<MihomoProxyEntry> =
+        withContext(Dispatchers.IO) {
+            val literal = entries.filter { entry -> isIpv4Address(entry.host) || isIpv6Address(entry.host) }
+            val hostnames = entries.filterNot { entry -> isIpv4Address(entry.host) || isIpv6Address(entry.host) }
+            if (hostnames.isEmpty()) return@withContext literal
+            val control = localAsteriskControl(appState)
+            if (control == null) {
+                logEntryResolutionOnce("control-unavailable") {
+                    "core control unavailable; cannot map ${hostnames.size} hostname entries"
+                }
+                return@withContext literal
+            }
+            val epoch = state.value.runtimeEpoch
+            if (resolvedHostAddressesEpoch.getAndSet(epoch) != epoch) resolvedHostAddresses.clear()
+            hostnames.flatMap { entry ->
+                val addresses = runCatching {
+                    client.resolveHostAddresses(control, entry.host)
+                }.getOrElse { error ->
+                    if (error is CancellationException) throw error
+                    logEntryResolutionOnce("dns-failed:${entry.host}") { "core DNS failed for ${entry.host}: $error" }
+                    emptyList()
+                }
+                val merged = if (addresses.isEmpty()) {
+                    resolvedHostAddresses[entry.host]?.toList() ?: emptyList()
+                } else {
+                    resolvedHostAddresses
+                        .computeIfAbsent(entry.host) { java.util.concurrent.ConcurrentHashMap.newKeySet<String>() }
+                        .apply { addAll(addresses) }
+                        .toList()
+                }
+                if (merged.isEmpty()) {
+                    logEntryResolutionOnce("dns-empty:${entry.host}") { "core DNS returned no usable address for ${entry.host}" }
+                }
+                merged.map { address -> MihomoProxyEntry(host = address, port = entry.port) }
+            }.plus(literal).distinct()
+        }
+
+    /** Per-host union of the core DNS answers seen in this runtime, across polling rounds. */
+    private val resolvedHostAddresses =
+        java.util.concurrent.ConcurrentHashMap<String, MutableSet<String>>()
+    private val resolvedHostAddressesEpoch = java.util.concurrent.atomic.AtomicLong(Long.MIN_VALUE)
+
+    private val loggedEntryResolutions = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    private inline fun logEntryResolutionOnce(key: String, message: () -> String) {
+        if (loggedEntryResolutions.add(key)) runCatching { AndroidAppLogger.debug("MihomoEntryResolve", message()) }
+    }
 
     suspend fun probeProxyIp(appState: AppState, request: ProxyIpProbeRequest): ProxyIpProbeResponse =
         withContext(Dispatchers.IO) {

@@ -129,6 +129,27 @@
     链路（套接字采样或匹配）；仍不显示 → 环境或 UI 层另有问题。
   - 时间线勘误：683 破坏点是 `294ec72`+`17d266e`（红线重写「只认真实连接」），
     非 `631f2d7`；678（run 47641233369）验证过显示链路是好的。
+- **第九轮（689 对照成功：显示代码冻结，检测改回真实连接单族判定）**：
+  - 用户确认 689 显示正常，唯一问题：v4/v6 双栈入口同时显示 `IPv4/IPv6`；要求「实际跑在
+    v4 网络就显示 v4，跑 v6 网络就显示 v6」，显示部分代码固定，仅优化检测部分。
+  - 实施：显示链路（`entryFamilies` 集合渲染、`entryFamilyText` 拼接、仅选中节点显示的门控）
+    冻结不动；检测接缝从 `resolveEntryFamilies`（本地 DNS 分类，违反红线）替换为
+    `resolveExitNodeFamily`（只认真实连接，返回至多单一 `AddressFamily`，映射层折成单元素
+    集合喂给冻结的渲染层）。
+  - 从 `d04efc8`/`13a2b6f` 移植检测链：`mihomoProxyEntries` 入口提取（host+port、供应商
+    重命名流水线重放、payload 路径全覆盖、唯一全局归属回退）、`resolveProxyEntryEndpoints`
+    核心 DNS 映射（跨轮并集）、`VpnCoreSockets` getpeername 采样（`/proc/self/fd` + 内核
+    ENOTCONN 语义保证只认已建立连接）+ root 模式 `/proc/<pid>/net` 解析、`selectEntryFamily`
+    地址+端口精确匹配多数族裁决（平票不显示）、VPN 服务 IPC 采样通道。
+  - 粘性调度（用户语义）：连接建立后每 3s 轮询至出结果即冻结；核心/代理开关、WiFi/数据
+    切换、配置重载（`ExitNodeFamilyEpoch`）才清空重检，状态不变保持上次结果。
+  - 688 失败教训对策：保留 `ExitNodeFamily`/`VpnCoreSockets`/`MihomoEntryResolve` 分段
+    诊断日志（688 失败点未隔离）；本轮额外健壮性——采样补 UDP 表（QUIC/Hysteria 入口）、
+    proc 解码统一 IPv4-mapped 解包（与 getpeername 路径对齐）、`fallbackGroupName` 防护
+    保留（687 轮曾误删）。
+  - 判定红线不变：只认真实已建立连接，不使用本地 DNS 推断/本机测速/`ip-version`；
+    无连接或无法匹配不显示。已知局限：`dialer-proxy` 链式节点的实连在外层中转入口，
+    尚未跟随归属（如有日志证实再处理）。
 
 ## 2026-12-02：全局绕过私有网络
 
