@@ -5,13 +5,11 @@ package engine.vpn
 
 import android.os.ParcelFileDescriptor
 import android.system.Os
-import android.system.OsConstants
 import engine.network.CoreSocketEndpoint
 import engine.network.parseProcNetSockets
 import engine.network.parseSocketInodes
 import features.logs.AndroidAppLogger
 import java.io.File
-import java.io.FileDescriptor
 import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -21,6 +19,9 @@ import java.nio.file.Files
  * Established connections of the `:service` process, which hosts the VPN core. The peers are read
  * from the process's own sockets via `getpeername`, because Android 10+ denies apps the
  * `/proc/self/net/tcp*` socket tables; the tables stay as a fallback for older systems and shells.
+ * Only genuinely established connections are reported: the kernel answers `getpeername` with
+ * ENOTCONN while a TCP socket is still in TCP_SYN_SENT or has closed (see `inet_getname`), so
+ * sockets still dialing can never be mistaken for live connections.
  */
 internal fun sampleCurrentProcessCoreSockets(): List<CoreSocketEndpoint> {
     val fromSockets = readOwnConnectedSocketPeers()
@@ -31,7 +32,13 @@ internal fun sampleCurrentProcessCoreSockets(): List<CoreSocketEndpoint> {
     return merged
 }
 
-/** The remote ends of this process's connected sockets, obtained without reading procfs tables. */
+/**
+ * The remote ends of this process's connected sockets, obtained without reading procfs tables.
+ * A peer is only reported for a genuinely connected socket: the kernel returns ENOTCONN for
+ * sockets that never connected, are still in TCP_SYN_SENT, or have closed, and datagram sockets
+ * only expose a peer after `connect`. Android exposes no socket-state API to apps, and the kernel
+ * semantics above already exclude exactly the not-yet-established connections.
+ */
 private fun readOwnConnectedSocketPeers(): List<CoreSocketEndpoint> {
     val entries = File("/proc/self/fd").listFiles() ?: return emptyList()
     return entries.mapNotNull { entry ->
@@ -41,7 +48,6 @@ private fun readOwnConnectedSocketPeers(): List<CoreSocketEndpoint> {
                 val peer = Os.getpeername(descriptor.fileDescriptor) as? InetSocketAddress
                     ?: return@runCatching null
                 val address = peer.address ?: return@runCatching null
-                if (!isEstablishedOrDatagram(descriptor.fileDescriptor)) return@runCatching null
                 CoreSocketEndpoint(
                     remoteAddress = address.unwrapIpv4Mapped(),
                     remotePort = peer.port,
@@ -51,22 +57,6 @@ private fun readOwnConnectedSocketPeers(): List<CoreSocketEndpoint> {
         }.getOrNull()
     }
 }
-
-/**
- * Whether the socket completed its connection. A TCP socket must report TCP_ESTABLISHED; for a
- * datagram socket (a live proxy link such as QUIC) there is no connection state and the peer is
- * kept. Unknown states are kept as well so a hardened kernel cannot silence the feature.
- */
-private fun isEstablishedOrDatagram(fd: FileDescriptor): Boolean {
-    val state = runCatching {
-        Os.getsockoptInt(fd, OsConstants.IPPROTO_TCP, TcpInfoOption)
-    }.getOrNull() ?: return true
-    return (state and 0xFF) == TcpStateEstablished
-}
-
-/** `getsockopt(TCP_INFO)`'s option number; the first byte of the struct is `tcpi_state`. */
-private const val TcpInfoOption = 11
-private const val TcpStateEstablished = 1
 
 private fun InetAddress.unwrapIpv4Mapped(): InetAddress {
     if (this !is Inet6Address) return this

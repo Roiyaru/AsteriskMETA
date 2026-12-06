@@ -101,10 +101,11 @@
     真实连接永远匹配不上。参照 run `47641233369`（`631f2d7`）显示正常是靠本地 DNS 推断
     地址族（违反红线），仅作显示机制参考，判定依据仍须真实连接。
   - 修复 1（`VpnCoreSockets` 采样重做）：改走 `/proc/self/fd` 枚举 + `ParcelFileDescriptor.fromFd`
-    dup + `Os.getpeername` 直读自身套接字对端（own fd 操作不受 SELinux 限制）；
-    `Os.getsockoptInt(IPPROTO_TCP, TCP_INFO)` 首字节校验 TCP_ESTABLISHED（剔除 SYN_SENT
-    假阳性，非 TCP 套接字如 QUIC 保留）；IPv4-mapped IPv6 解包。`/proc` 表解析保留为旧系统
-    回退，两路合并去重。IPC 链路（`:service` 进程 → ResultReceiver）确认无损，核心确在
+    dup + `Os.getpeername` 直读自身套接字对端（own fd 操作不受 SELinux 限制）；「只认已建立连接」
+    由内核语义保证——`inet_getname` 对 TCP_SYN_SENT/TCP_CLOSE/未连接套接字的 getpeername 一律返回
+    ENOTCONN，握手中的连接根本取不到对端（曾尝试 `Os.getsockoptInt(TCP_INFO)` 校验状态，但该方法
+    是 `@hide` 非公开 API 无法编译，且无需反射冒险）；IPv4-mapped IPv6 解包。`/proc` 表解析保留为
+    旧系统回退，两路合并去重。IPC 链路（`:service` 进程 → ResultReceiver）确认无损，核心确在
     `:service` 进程内（`MihomoBridge.initialize`），getpeername 可行。
   - 修复 2（DNS 轮转并集缓存）：核心日志证实同一入口域名核心解析出 5A+1AAAA，而
     `/dns/query`（不同上游）单轮只回子集 → 精确匹配可能永远配不中实际拨号 IP。
