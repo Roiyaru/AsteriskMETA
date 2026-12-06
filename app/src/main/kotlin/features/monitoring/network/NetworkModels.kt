@@ -19,15 +19,13 @@ internal enum class AddressFamily {
     Ipv6,
 }
 
-/** Address families the given addresses belong to, in IPv4-then-IPv6 order. */
-internal fun entryAddressFamilies(addresses: List<InetAddress>): Set<AddressFamily> =
-    addresses.mapNotNullTo(linkedSetOf()) { address ->
-        when (address) {
-            is Inet4Address -> AddressFamily.Ipv4
-            is Inet6Address -> AddressFamily.Ipv6
-            else -> null
-        }
-    }
+/** Address families the given addresses belong to, always ordered IPv4 first. */
+internal fun entryAddressFamilies(addresses: List<InetAddress>): Set<AddressFamily> {
+    val families = linkedSetOf<AddressFamily>()
+    if (addresses.any { address -> address is Inet4Address }) families += AddressFamily.Ipv4
+    if (addresses.any { address -> address is Inet6Address }) families += AddressFamily.Ipv6
+    return families
+}
 
 internal enum class NetworkTransport {
     None,
