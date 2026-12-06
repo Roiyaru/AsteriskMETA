@@ -203,6 +203,14 @@ internal class MonitoringRepository(
     suspend fun resolveEntryFamilies(hosts: List<String>): Set<AddressFamily> =
         networkMonitor.resolveEntryFamilies(hosts)
 
+    /** Bumped whenever the underlying networks change; entry-family detection re-runs on it. */
+    val networkChangeEpoch: StateFlow<Long>
+        get() = networkMonitor.networkChangeEpoch
+
+    /** Families the phone's own network egress supports; probed directly, without the proxy. */
+    suspend fun probeNetworkEgressFamilies(): Set<AddressFamily> =
+        networkMonitor.probeNetworkEgressFamilies()
+
     fun refreshPublicNetworkProbe(family: AddressFamily? = null) {
         if (!networkPageWasVisible) return
         startPublicNetworkProbe(family)

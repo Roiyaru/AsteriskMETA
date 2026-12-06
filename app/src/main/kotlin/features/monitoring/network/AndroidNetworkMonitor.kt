@@ -18,6 +18,7 @@ import android.os.SystemClock
 import system.AndroidNetworks
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -41,8 +42,33 @@ internal class AndroidNetworkMonitor(context: Context) {
     private val networks = AndroidNetworks.get(context)
     private val entryProbeClient = PublicNetworkProbeClient(proxyProvider = ::resolveEntryProbeProxy)
 
+    // Direct client: the VPN never captures the app's own traffic, so a direct probe reports
+    // exactly the families a proxy entry connection can dial out on.
+    private val egressProbeClient = PublicNetworkProbeClient()
+
     fun snapshot(): LocalNetworkSnapshot {
         return connectivityManager.readLocalNetworkSnapshot(networks.snapshot())
+    }
+
+    /** Bumped whenever the underlying networks change; entry and egress detection re-runs on it. */
+    val networkChangeEpoch: StateFlow<Long>
+        get() = networks.changeEpoch
+
+    /**
+     * Address families the phone's own network egress supports. A family counts as available
+     * when either public endpoint answers with an address of that family; a wrong-family answer
+     * (NAT64 and friends) marks it unavailable, matching the network page's probe semantics.
+     */
+    suspend fun probeNetworkEgressFamilies(): Set<AddressFamily> {
+        val batch = egressProbeClient.probe()
+        return buildSet {
+            if (batch.ipv4 is PublicProbeAttempt.Success || batch.cloudflareIpv4 is PublicProbeAttempt.Success) {
+                add(AddressFamily.Ipv4)
+            }
+            if (batch.ipv6 is PublicProbeAttempt.Success || batch.cloudflareIpv6 is PublicProbeAttempt.Success) {
+                add(AddressFamily.Ipv6)
+            }
+        }
     }
 
     suspend fun probeProxyEntry(hosts: List<String>, family: AddressFamily?): List<PublicAddressProbeResult> {

@@ -132,11 +132,18 @@ import engine.mihomo.runtime.canShareProxyDelay
 import engine.mihomo.runtime.delayTestingNodeIds
 import engine.mihomo.runtime.individualDelayTests
 import features.monitoring.network.AddressFamily
+import features.monitoring.network.entryConnectionFamilies
+import features.monitoring.network.entryConnectionFamilyText
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 import ui.layout.pageContentPaddingWithCutout
@@ -463,33 +470,43 @@ fun MihomoProxyPage(
         }
     }
 
-    // Only the node currently selected as the exit node in the group being viewed reports its
-    // entry address family; group entries and unselected nodes never do.
-    val selectedExitNodeIds = remember(selectedGroup, pendingSelections) {
-        val group = selectedGroup ?: return@remember emptySet<MihomoProxyNodeId>()
-        val currentName = pendingSelections[group.name] ?: group.now
-        if (currentName.isBlank()) return@remember emptySet()
-        val id = group.all.firstOrNull { member -> member.name == currentName }
-            ?: MihomoProxyNodeId(currentName)
-        if (isMihomoProxyGroupNode(proxies, id)) emptySet() else setOf(id)
+    // Every leaf node reports the address families its entry connection can use: the network
+    // egress intersected with what its entry hosts resolve to. Group entries never do.
+    val entryFamilyNodeIds = remember(proxies) {
+        proxies.groups
+            .flatMap(MihomoProxyGroup::all)
+            .distinct()
+            .filterNot { id -> isMihomoProxyGroupNode(proxies, id) }
     }
     val exitNodeFamilies = remember { mutableStateMapOf<MihomoProxyNodeId, Set<AddressFamily>>() }
+    val networkChangeEpoch by services.monitoring.networkChangeEpoch.collectAsState()
     LaunchedEffect(
-        selectedExitNodeIds,
+        entryFamilyNodeIds,
         appState.selectedMihomoProfileId,
         selectedProfile?.contentSha256,
         appState.runMode,
         appState.proxyRunning,
+        networkChangeEpoch,
     ) {
-        exitNodeFamilies.keys.filter { id -> id !in selectedExitNodeIds }
+        exitNodeFamilies.keys.filter { id -> id !in entryFamilyNodeIds }
             .forEach { id -> exitNodeFamilies.remove(id) }
         if (!appState.proxyRunning) return@LaunchedEffect
-        selectedExitNodeIds.forEach { id ->
-            exitNodeFamilies[id] = runCatching {
-                val hosts = services.mihomoRuntime.proxyEntryHosts(appState, id)
-                if (hosts.isEmpty()) emptySet() else services.monitoring.resolveEntryFamilies(hosts)
-            }.getOrDefault(emptySet())
-        }
+        val egressFamilies = services.monitoring.probeNetworkEgressFamilies()
+        val detectionSlots = Semaphore(EntryFamilyDetectionConcurrency)
+        entryFamilyNodeIds.map { id ->
+            async {
+                detectionSlots.withPermit {
+                    val families = runCatching {
+                        val hosts = services.mihomoRuntime.proxyEntryHosts(appState, id)
+                        if (hosts.isEmpty()) emptySet() else services.monitoring.resolveEntryFamilies(hosts)
+                    }.getOrElse { error ->
+                        if (error is CancellationException) throw error
+                        emptySet()
+                    }
+                    exitNodeFamilies[id] = entryConnectionFamilies(egressFamilies, families)
+                }
+            }
+        }.awaitAll()
     }
 
     AsteriskScaffold(
@@ -1429,8 +1446,7 @@ private fun MihomoProxyNodeCard(
                 testing = testing,
                 enabled = delayTestEnabled,
                 compact = compact,
-                // Only the selected exit node carries the entry address family.
-                entryFamilies = entryFamilies.takeIf { selected },
+                entryFamilies = entryFamilies,
                 onClick = onDelayTest,
             )
         }
@@ -1471,13 +1487,7 @@ private fun ProtocolDelayLine(
     val ipv4Label = stringResource(R.string.common_ipv4)
     val ipv6Label = stringResource(R.string.common_ipv6)
     val entryFamilyText = remember(entryFamilies, ipv4Label, ipv6Label) {
-        entryFamilies.orEmpty().let { families ->
-            val labels = buildList {
-                if (AddressFamily.Ipv4 in families) add(ipv4Label)
-                if (AddressFamily.Ipv6 in families) add(ipv6Label)
-            }
-            labels.takeIf { it.isNotEmpty() }?.joinToString("/")
-        }
+        entryConnectionFamilyText(entryFamilies, ipv4Label, ipv6Label)
     }
     val viewConfiguration = LocalViewConfiguration.current
     val chipTouchTargetViewConfiguration = remember(viewConfiguration) {
@@ -1653,6 +1663,9 @@ private fun MihomoProxyLoadingCard() {
 }
 
 private const val MihomoDelaySortRefreshMillis = 3_000L
+
+// Cap concurrent per-node entry detection so large profiles do not stampede DNS resolution.
+private const val EntryFamilyDetectionConcurrency = 6
 private val MihomoProxyNodeCardHeight = 112.dp
 
 // Compact (multi-column) cards fit a two-line title, a 2dp gap and the 28dp protocol/delay line.

@@ -220,6 +220,37 @@
     顺带修复探测失效时「关代理」漏发 stop 的隐患（`runtimeRunning()` 与探测同源）。
   - 遗留观察：`family=null` 匹配缺口（peers 显示中转对端而非入口 `14.18.189.3:53611`）
     沿第九轮口径待有流量时验证；后续日志导出需包含应用 pid（本次 zip 采集失败同因）。
+- **第十二轮（692 复测仍冻结 → 整体回退 689 基线，新做入口 v4/v6 标签）**：
+  - 决策（用户）：692 复测「还是不行」→ 放弃 690–692 冻结修复路线，代码整体回退到
+    689 基线（`c802930`），在 689 之上重新开展工作。回退为单提交（rev-count 693），
+    除 PROGRESS.md 保留调查历史外与 `c802930` 逐字节一致；690–692 新增的
+    CoreSockets/VpnCoreSockets 与配套测试随之移除。
+  - 新功能 1（代理页入口标签）：**全部叶子节点**卡片显示入口 v4/v6 标签，双栈显示
+    `IPv4/IPv6`；Selector/URLTest/Balance 等**组条目不加**（`isMihomoProxyGroupNode`
+    过滤）。去掉 689「仅当前选中出口节点显示」的门控。
+  - 新功能 2（首页镜像）：首页「当前节点」行延迟 chip 左侧加同款标签，样式与代理页一致
+    （labelSmall / Medium / onSurfaceVariant）；结果按 (node, families) 对存储，切换
+    节点不把旧节点标签错配给新节点。
+  - **标签语义（用户口径定稿）**：`标签族 = 网络出口族 ∩ 节点入口族`。只有出口、入口
+    两端均支持 v4+v6 才显示 `IPv4/IPv6`；单入口或单出口有 v6 属不完整，只显示 `IPv4`；
+    两端纯 v6 显示 `IPv6`；无交集不显示。
+  - 套用现有 v4/v6 网络检查模块（`PublicNetworkProbeClient`）：
+    ① **网络出口族** = 直连探测公共端点（geojs/icanhazip × ipv4/ipv6）——VPN 各分支均
+    `addDisallowedApplications(selfPackageName)`，自身流量不走 VPN，直连即真实网络出口；
+    任一目标 Success 即该族可用，`FamilyUnavailable`（NAT64 答非所求族）/失败 = 不可用，
+    HTTP 探测不可省（TCP 连通测试判不出族）；
+    ② **节点入口族** = `resolveEntryFamilies`（入口 host 在底层网络的 DNS 解析 A/AAAA
+    并集），沿 689 实现。
+  - 检测触发（沿 689 语义 + 网络变动）：LaunchedEffect 键 = 节点集 / profileId /
+    contentSha256 / runMode / proxyRunning + **新增 networkChangeEpoch**；保留
+    `proxyRunning` 门控（连接建立即检测），状态不变保持上次结果。epoch 来自
+    `AndroidNetworks` 新增 `changeEpoch`（onAvailable/onLost 自增）→
+    `AndroidNetworkMonitor`/`MonitoringRepository` 透出。
+  - 实现：per-node `proxyEntryHosts` + `resolveEntryFamilies`，`Semaphore(6)` 并发上限；
+    `NetworkModels` 新增纯函数 `entryConnectionFamilies`（交集）与
+    `entryConnectionFamilyText`（`IPv4/IPv6` 文本）供两页共用；
+    `AndroidNetworkMonitor.probeNetworkEgressFamilies()` 直连探测出口族。
+    新增单测 `EntryConnectionFamiliesTest`（交集与显示文本全分支）。
 
 ## 2026-12-02：全局绕过私有网络
 

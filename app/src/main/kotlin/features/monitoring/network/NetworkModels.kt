@@ -27,6 +27,28 @@ internal fun entryAddressFamilies(addresses: List<InetAddress>): Set<AddressFami
     return families
 }
 
+/**
+ * Families a proxy entry connection can use: both the network egress and the entry hosts must
+ * support them. A family present on only one side is incomplete and never reported.
+ */
+internal fun entryConnectionFamilies(
+    egressFamilies: Set<AddressFamily>,
+    entryFamilies: Set<AddressFamily>,
+): Set<AddressFamily> = egressFamilies.intersect(entryFamilies)
+
+/** Display text for the connection families: "IPv4/IPv6", "IPv4", "IPv6", or null when none. */
+internal fun entryConnectionFamilyText(
+    families: Set<AddressFamily>?,
+    ipv4Label: String,
+    ipv6Label: String,
+): String? {
+    val present = families.orEmpty()
+    return buildList {
+        if (AddressFamily.Ipv4 in present) add(ipv4Label)
+        if (AddressFamily.Ipv6 in present) add(ipv6Label)
+    }.takeIf { labels -> labels.isNotEmpty() }?.joinToString("/")
+}
+
 internal enum class NetworkTransport {
     None,
     Wifi,
