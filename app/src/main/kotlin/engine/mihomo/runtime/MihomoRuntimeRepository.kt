@@ -682,6 +682,11 @@ internal class MihomoRuntimeRepository(
      * resolves for them through its own DNS, so live sockets can be attributed to the entry server
      * exactly. Endpoints whose hostnames the core cannot resolve are dropped: nothing is ever
      * inferred from local DNS.
+     *
+     * The core's `/dns/query` may return a rotating subset of the entry host's records while the
+     * dialer resolves another subset upstream, so every round's answers are unioned per host for
+     * the lifetime of the runtime; only a socket that is actually established can match, so stale
+     * union members cannot create false positives.
      */
     suspend fun resolveProxyEntryEndpoints(appState: AppState, entries: List<MihomoProxyEntry>): List<MihomoProxyEntry> =
         withContext(Dispatchers.IO) {
@@ -695,6 +700,8 @@ internal class MihomoRuntimeRepository(
                 }
                 return@withContext literal
             }
+            val epoch = state.value.runtimeEpoch
+            if (resolvedHostAddressesEpoch.getAndSet(epoch) != epoch) resolvedHostAddresses.clear()
             hostnames.flatMap { entry ->
                 val addresses = runCatching {
                     client.resolveHostAddresses(control, entry.host)
@@ -703,12 +710,25 @@ internal class MihomoRuntimeRepository(
                     logEntryResolutionOnce("dns-failed:${entry.host}") { "core DNS failed for ${entry.host}: $error" }
                     emptyList()
                 }
-                if (addresses.isEmpty()) {
+                val merged = if (addresses.isEmpty()) {
+                    resolvedHostAddresses[entry.host]?.toList() ?: emptyList()
+                } else {
+                    resolvedHostAddresses
+                        .computeIfAbsent(entry.host) { java.util.concurrent.ConcurrentHashMap.newKeySet<String>() }
+                        .apply { addAll(addresses) }
+                        .toList()
+                }
+                if (merged.isEmpty()) {
                     logEntryResolutionOnce("dns-empty:${entry.host}") { "core DNS returned no usable address for ${entry.host}" }
                 }
-                addresses.map { address -> MihomoProxyEntry(host = address, port = entry.port) }
+                merged.map { address -> MihomoProxyEntry(host = address, port = entry.port) }
             }.plus(literal).distinct()
         }
+
+    /** Per-host union of the core DNS answers seen in this runtime, across polling rounds. */
+    private val resolvedHostAddresses =
+        java.util.concurrent.ConcurrentHashMap<String, MutableSet<String>>()
+    private val resolvedHostAddressesEpoch = java.util.concurrent.atomic.AtomicLong(Long.MIN_VALUE)
 
     private val loggedEntryResolutions = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 

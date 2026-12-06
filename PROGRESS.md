@@ -94,6 +94,24 @@
   - 新增 `MihomoProxyEntriesTest`（改名管线、数组形式 override、全局唯一归属、歧义拒绝、
     载荷缺失、候选路径覆盖）；诊断日志（`ExitNodeFamily`/`MihomoEntryResolve`/`MihomoProviderEntries`）
     按签名去重输出各段计数（entries/resolved/sockets/family + 早退原因），一次日志导出即可定位剩余断点。
+- **第七轮（686 仍无标签：Android proc_net SELinux 拦截 → 套接字采样重做 + DNS 轮转并集）**：
+  - 排查结论：686 诊断日志证实入口提取与核心 DNS 均已打通（`resolved=1`），断点只剩
+    `sockets=0`（`VpnCoreSockets` 采样恒为空）。根因：**Android 10+ SELinux 禁止应用读
+    `/proc/self/net/tcp{,6}`**（proc_net 类型），`runCatching` 吞掉 EACCES 后表解析为空 →
+    真实连接永远匹配不上。参照 run `47641233369`（`631f2d7`）显示正常是靠本地 DNS 推断
+    地址族（违反红线），仅作显示机制参考，判定依据仍须真实连接。
+  - 修复 1（`VpnCoreSockets` 采样重做）：改走 `/proc/self/fd` 枚举 + `ParcelFileDescriptor.fromFd`
+    dup + `Os.getpeername` 直读自身套接字对端（own fd 操作不受 SELinux 限制）；
+    `Os.getsockoptInt(IPPROTO_TCP, TCP_INFO)` 首字节校验 TCP_ESTABLISHED（剔除 SYN_SENT
+    假阳性，非 TCP 套接字如 QUIC 保留）；IPv4-mapped IPv6 解包。`/proc` 表解析保留为旧系统
+    回退，两路合并去重。IPC 链路（`:service` 进程 → ResultReceiver）确认无损，核心确在
+    `:service` 进程内（`MihomoBridge.initialize`），getpeername 可行。
+  - 修复 2（DNS 轮转并集缓存）：核心日志证实同一入口域名核心解析出 5A+1AAAA，而
+    `/dns/query`（不同上游）单轮只回子集 → 精确匹配可能永远配不中实际拨号 IP。
+    `resolveProxyEntryEndpoints` 增加按 host 的跨轮 DNS 并集缓存（运行期累积、runtimeEpoch
+    变化清空；只有已建立套接字才能命中匹配，陈旧并集成员不造成假阳性）。
+  - 判定依据不变：只认核心进程到所选节点入口服务器的真实已建立连接，不使用本地 DNS 解析、
+    本机测速或配置里的 `ip-version`；无连接/无法匹配不显示，主要流量走哪个显示哪个。
 
 ## 2026-12-02：全局绕过私有网络
 
