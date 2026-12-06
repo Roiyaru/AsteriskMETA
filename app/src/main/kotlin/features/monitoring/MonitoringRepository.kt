@@ -216,22 +216,48 @@ internal class MonitoringRepository(
     /**
      * The address family of the live connection from the core to the selected exit node's entry
      * server, or null when there is no such connection. Nothing is inferred from local state.
+     * Each detection stage reports a compact diagnosis so a log export pinpoints a silent stop.
      */
-    suspend fun resolveExitNodeFamily(appState: AppState, node: MihomoProxyNodeId): AddressFamily? =
-        resolveExitNodeFamily(appState, mihomoRuntime.proxyEntryEndpoints(appState, node))
-
-    /**
-     * The same verdict for callers that poll: the entry endpoints are mapped to the addresses the
-     * core itself resolves so live sockets can be matched to the entry server exactly, while the
-     * live sockets are re-read on every call.
-     */
-    suspend fun resolveExitNodeFamily(appState: AppState, entries: List<MihomoProxyEntry>): AddressFamily? {
+    suspend fun resolveExitNodeFamily(
+        appState: AppState,
+        node: MihomoProxyNodeId,
+        entries: List<MihomoProxyEntry>,
+    ): AddressFamily? {
         if (!appState.proxyRunning) return null
-        if (entries.isEmpty()) return null
+        if (entries.isEmpty()) {
+            logExitFamilyDiagnostic(node, "entries=0")
+            return null
+        }
         val resolved = mihomoRuntime.resolveProxyEntryEndpoints(appState, entries)
-        if (resolved.isEmpty()) return null
-        val sockets = coreSockets(appState) ?: return null
-        return selectEntryFamily(resolved, sockets)
+        if (resolved.isEmpty()) {
+            logExitFamilyDiagnostic(node, "entries=${entries.size} resolved=0 hosts=${entrySummary(entries)}")
+            return null
+        }
+        val sockets = coreSockets(appState)
+        if (sockets == null) {
+            logExitFamilyDiagnostic(node, "resolved=${resolved.size} sockets=unavailable hosts=${entrySummary(resolved)}")
+            return null
+        }
+        val family = selectEntryFamily(resolved, sockets)
+        logExitFamilyDiagnostic(
+            node,
+            "resolved=${resolved.size} sockets=${sockets.size} family=$family hosts=${entrySummary(resolved)}",
+        )
+        return family
+    }
+
+    private fun entrySummary(entries: List<MihomoProxyEntry>): String =
+        entries.take(4).joinToString(",") { entry -> "${entry.host}:${entry.port ?: "*"}" }
+
+    private val exitFamilyDiagnostics = mutableMapOf<String, String>()
+
+    private fun logExitFamilyDiagnostic(node: MihomoProxyNodeId, signature: String) {
+        synchronized(exitFamilyDiagnostics) {
+            val key = "${node.providerName.orEmpty()}/${node.name}"
+            if (exitFamilyDiagnostics[key] == signature) return
+            exitFamilyDiagnostics[key] = signature
+        }
+        runCatching { AndroidAppLogger.debug("ExitNodeFamily", "node=${node.name} $signature") }
     }
 
     /** Re-emits the underlying network transport whenever networks change (Wi-Fi/cellular switches). */

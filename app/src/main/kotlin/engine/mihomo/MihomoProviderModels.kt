@@ -4,6 +4,7 @@
 package engine.mihomo
 
 import engine.mihomo.binding.MihomoBridge
+import features.logs.AndroidAppLogger
 import org.snakeyaml.engine.v2.api.Dump
 import org.snakeyaml.engine.v2.api.DumpSettings
 import org.snakeyaml.engine.v2.api.Load
@@ -88,37 +89,122 @@ internal fun Map<String, Any?>.mihomoProxyEntries(
     rootRuntime: Boolean,
     profileAgeSecretKey: String,
 ): List<MihomoProxyEntry> {
-    if (providerName == null) return mihomoEntriesIn(this["proxies"], nodeName)
+    val direct = providerMihomoProxyEntries(
+        providerName = providerName,
+        nodeName = nodeName,
+        dataDir = dataDir,
+        rootRuntime = rootRuntime,
+        profileAgeSecretKey = profileAgeSecretKey,
+    )
+    if (direct.isNotEmpty()) return direct
+    // The node id may carry an unresolved identity when the runtime snapshot could not attribute
+    // the name to a provider. Attribute it by replaying every provider's naming pipeline instead,
+    // and only accept the answer when exactly one provider owns the name.
+    val matches = this["proxy-providers"].asProviderMap().keys
+        .mapNotNull { key -> key as? String }
+        .filter { name -> name != providerName }
+        .mapNotNull { name ->
+            providerMihomoProxyEntries(
+                providerName = name,
+                nodeName = nodeName,
+                dataDir = dataDir,
+                rootRuntime = rootRuntime,
+                profileAgeSecretKey = profileAgeSecretKey,
+            ).takeIf { entries -> entries.isNotEmpty() }
+                ?.let { entries -> name to entries }
+        }
+    return matches.singleOrNull()?.second ?: emptyList()
+}
+
+private fun Map<String, Any?>.providerMihomoProxyEntries(
+    providerName: String?,
+    nodeName: String,
+    dataDir: File,
+    rootRuntime: Boolean,
+    profileAgeSecretKey: String,
+): List<MihomoProxyEntry> {
+    if (providerName == null) return mihomoEntriesIn(this["proxies"], nodeName, ProviderNamePipeline.Identity)
     val provider = this["proxy-providers"].asProviderMap()[providerName]
         .asProviderMap().normalizedProviderMap()
-    val override = provider["override"].asProviderMap()
-    // A provider expression can alter both the address and the node identity.
-    if ("override-expr" in override || "proxy-name" in override) return emptyList()
-    val prefix = override["additional-prefix"] as? String ?: ""
-    val suffix = override["additional-suffix"] as? String ?: ""
-    if (!nodeName.startsWith(prefix) || !nodeName.endsWith(suffix) || nodeName.length <= prefix.length + suffix.length) {
+    if (provider.isEmpty()) return emptyList()
+    val rename = provider.providerNamePipeline()
+    if (provider["type"] == "inline") return mihomoEntriesIn(provider["payload"], nodeName, rename)
+    val root = dataDir.canonicalFile.toPath()
+    val candidates = provider.providerFileCandidates(dataDir, MihomoProviderType.Proxy, rootRuntime)
+        .map { it.canonicalFile }
+    val file = candidates.firstOrNull { it.toPath().startsWith(root) && it.isFile }
+    if (file == null) {
+        logMissingProviderFile(providerName, candidates)
         return emptyList()
     }
-    val originalName = nodeName.removeSurrounding(prefix, suffix)
-    if (provider["type"] == "inline") return mihomoEntriesIn(provider["payload"], originalName)
-    val root = dataDir.canonicalFile.toPath()
-    val file = provider.providerFileCandidates(dataDir, MihomoProviderType.Proxy, rootRuntime)
-        .map { it.canonicalFile }
-        .firstOrNull { it.toPath().startsWith(root) && it.isFile } ?: return emptyList()
     val key = provider["age-secret-key"].asProviderTextOrNull() ?: profileAgeSecretKey
     val content = MihomoBridge.decryptAge(file.readText(), key.takeIf(String::isNotBlank))
     val proxies = runCatching { content.loadMihomoProfileObject()?.get("proxies") }.getOrNull()
     return if (proxies != null) {
-        mihomoEntriesIn(proxies, originalName)
+        mihomoEntriesIn(proxies, nodeName, rename)
     } else {
-        listOfNotNull(content.mihomoProviderShareLinkEntry(originalName))
+        listOfNotNull(content.mihomoProviderShareLinkEntry { name -> rename.apply(name) == nodeName })
     }
 }
 
-private fun mihomoEntriesIn(proxies: Any?, nodeName: String): List<MihomoProxyEntry> {
+private val loggedMissingProviderFiles = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+private fun logMissingProviderFile(providerName: String, candidates: List<File>) {
+    val signature = "$providerName:${candidates.joinToString("|") { it.path }}"
+    if (!loggedMissingProviderFiles.add(signature)) return
+    runCatching {
+        AndroidAppLogger.debug(
+            "MihomoProviderEntries",
+            "provider=$providerName has no local payload; tried=${candidates.joinToString(",") { it.path }}",
+        )
+    }
+}
+
+/**
+ * Replays the core's provider node renaming (proxy-name replacements, then additional-prefix and
+ * additional-suffix) so file nodes can be matched by the name the core ended up showing.
+ */
+internal class ProviderNamePipeline(private val steps: List<Map<*, *>>) {
+    fun apply(originalName: String): String {
+        var name = originalName
+        steps.forEach { step ->
+            when (val rules = step["proxy-name"]) {
+                is List<*> -> rules.forEach { rule -> name = rule.asProviderMap().applyProxyNameRule(name) }
+                is Map<*, *> -> name = rules.applyProxyNameRule(name)
+            }
+            val prefix = step["additional-prefix"] as? String ?: ""
+            val suffix = step["additional-suffix"] as? String ?: ""
+            name = prefix + name + suffix
+        }
+        return name
+    }
+
+    companion object {
+        val Identity = ProviderNamePipeline(emptyList())
+    }
+}
+
+private fun Map<*, *>.applyProxyNameRule(name: String): String {
+    val pattern = this["pattern"].asProviderTextOrNull() ?: return name
+    val target = this["target"].asProviderTextOrNull() ?: return name
+    return runCatching { Regex(pattern).replace(name, target) }.getOrDefault(name)
+}
+
+private fun Map<*, *>.providerNamePipeline(): ProviderNamePipeline {
+    // Mihomo accepts override as one mapping; converter tools also emit lists applied in order.
+    val steps = when (val override = this["override"]) {
+        is List<*> -> override.mapNotNull { step -> step.asProviderMap().normalizedProviderMap() }
+        else -> listOf(override.asProviderMap().normalizedProviderMap())
+    }
+    return ProviderNamePipeline(steps)
+}
+
+private fun mihomoEntriesIn(proxies: Any?, nodeName: String, rename: ProviderNamePipeline): List<MihomoProxyEntry> {
     val proxy = (proxies as? List<*>).orEmpty().asSequence()
         .map { it.asProviderMap().normalizedProviderMap() }
-        .firstOrNull { it["name"] == nodeName } ?: return emptyList()
+        .firstOrNull { mapping ->
+            rename.apply(mapping["name"].asProviderTextOrNull().orEmpty()) == nodeName
+        } ?: return emptyList()
     val peers = proxy["peers"] as? List<*>
     if (proxy["type"] == "wireguard" && !peers.isNullOrEmpty()) {
         return peers.mapNotNull { it.asProviderMap().toMihomoProxyEntry() }
@@ -128,7 +214,11 @@ private fun mihomoEntriesIn(proxies: Any?, nodeName: String): List<MihomoProxyEn
 }
 
 private fun Map<*, *>.toMihomoProxyEntry(): MihomoProxyEntry? {
-    val host = this["server"].asProviderTextOrNull() ?: return null
+    val host = this["server"].asProviderTextOrNull()
+        ?.removeSurrounding("[", "]")
+        ?.trim()
+        ?.takeIf(String::isNotBlank)
+        ?: return null
     val port = when (val value = this["port"]) {
         is Number -> value.toInt()
         is String -> value.trim().toIntOrNull()
@@ -193,14 +283,20 @@ internal fun Map<*, *>.providerFileCandidates(
         return listOf(File(dataDir, runtimePath.resolveAsCmfaProviderRoot()))
     }
     return buildList {
-        val path = this@providerFileCandidates["path"].asProviderTextOrNull()
-            ?.takeIf { value -> value.startsWith("$CmfaProvidersDirectory/") }
-            ?.resolveAsCmfaProviderRoot()
-        if (path != null) {
-            add(File(dataDir, path))
+        val declared = this@providerFileCandidates["path"].asProviderTextOrNull()?.resolveAsCmfaProviderRoot()
+        if (declared != null) {
+            // The core resolves a declared path against its home directory, whatever the
+            // spelling (./providers/x.yaml, providers/x.yaml, x.yaml).
+            add(File(dataDir, declared))
+            add(File(dataDir, "$CmfaProvidersDirectory/$declared"))
         }
         this@providerFileCandidates.cmfaProviderPath(type.cmfaPrefix)?.let { cmfaPath ->
             add(File(dataDir, "$CmfaProvidersDirectory/$cmfaPath"))
+        }
+        // Without an explicit path the core stores the subscription under the URL's MD5 name.
+        this@providerFileCandidates["url"].asProviderTextOrNull()?.let { url ->
+            add(File(dataDir, url.md5Hex()))
+            add(File(dataDir, "$CmfaProvidersDirectory/${url.md5Hex()}"))
         }
     }.distinctBy { file -> file.absolutePath }
 }

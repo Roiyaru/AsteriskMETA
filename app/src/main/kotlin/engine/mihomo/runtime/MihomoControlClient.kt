@@ -135,11 +135,22 @@ internal class MihomoControlClient(
         DnsQueryRecordTypes.flatMap { type ->
             runCatching {
                 val root = requestJsonObject(config, "/dns/query?name=${host.urlEncode()}&type=$type")
-                root["Answer"].jsonArrayOrNull().orEmpty().mapNotNull { answer ->
-                    answer.jsonObjectOrNull()?.stringValue("data")?.trim()
+                listOf("Answer", "Additional").flatMap { section ->
+                    root[section].jsonArrayOrNull().orEmpty().mapNotNull { answer ->
+                        answer.jsonObjectOrNull()?.stringValue("data")?.trim()
+                    }
                 }
             }.getOrDefault(emptyList())
-        }.filter { data -> isIpv4Address(data) || isIpv6Address(data) }.distinct()
+        }.filter { data -> isUsableEntryAddress(data) }.distinct()
+
+    /** Literal unicast addresses only: no fake-ip range, no unspecified. */
+    private fun isUsableEntryAddress(data: String): Boolean {
+        if (!isIpv4Address(data) && !isIpv6Address(data)) return false
+        if (data == "0.0.0.0" || data == "::") return false
+        // 198.18.0.0/15 is the common fake-ip range; it never matches a live entry socket.
+        if (data.startsWith("198.18.") || data.startsWith("198.19.")) return false
+        return true
+    }
 
     private suspend fun proxyIpExchange(
         config: MihomoControlConfig,

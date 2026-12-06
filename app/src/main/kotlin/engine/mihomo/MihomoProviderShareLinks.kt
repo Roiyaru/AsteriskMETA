@@ -11,7 +11,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlin.io.encoding.Base64
 
-internal fun String.mihomoProviderShareLinkEntry(nodeName: String): MihomoProxyEntry? {
+internal fun String.mihomoProviderShareLinkEntry(nameMatches: (String) -> Boolean): MihomoProxyEntry? {
     val links = if ("://" in this) this else trim().decodeProviderBase64() ?: return null
     val occurrences = mutableMapOf<String, Int>()
     for (line in links.lineSequence()) {
@@ -20,7 +20,7 @@ internal fun String.mihomoProviderShareLinkEntry(nodeName: String): MihomoProxyE
             val index = occurrences[name] ?: 0
             occurrences[name] = index + 1
             val uniqueName = if (index == 0) name else "$name-${index.toString().padStart(2, '0')}"
-            if (uniqueName == nodeName) {
+            if (nameMatches(uniqueName)) {
                 val host = server.takeIf(String::isNotBlank) ?: return null
                 return MihomoProxyEntry(host = host, port = port?.takeIf { it in 1..65535 })
             }

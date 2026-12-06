@@ -510,7 +510,7 @@ fun MihomoProxyPage(
                     val entries = entriesById[id] ?: services.mihomoRuntime
                         .proxyEntryEndpoints(appState, id)
                         .also { fetched -> if (fetched.isNotEmpty()) entriesById[id] = fetched }
-                    services.monitoring.resolveExitNodeFamily(appState, entries)
+                    services.monitoring.resolveExitNodeFamily(appState, id, entries)
                 }.getOrNull()
                 if (family != null) {
                     exitNodeFamilies[id] = family

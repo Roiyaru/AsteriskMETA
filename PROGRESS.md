@@ -72,6 +72,28 @@
     `AndroidNetworks.versions`（网络增删回调）→ `AndroidNetworkMonitor.transports()` →
     `MonitoringRepository.networkTransports()`。
   - `MihomoProxyPageRuntimeState` 增加 `runtimeEpoch` 供纪元判定；`SelectEntryFamilyTest` 同步改写。
+- **第六轮（685 仍无标签：入口端点提取静默断点修复）**：
+  - 排查结论：685 的核心 DNS 精确匹配方向正确（上游 v1.19.34 `/dns/query` 存在且走真实上游 DNS、
+    不受 fake-ip 影响，响应 `Answer[].data` 与解析代码一致），但入口端点提取链路存在多个
+    **静默返回空**的断点，任何一处失败都表现为「永远无标签」：
+    1. provider 载荷文件查找失配：声明 `path: ./providers/x.yaml`（官方文档写法）被
+       `startsWith("providers/")` 前置检查拒绝，回退候选又把 `providers/` 重复拼接
+       （`providers/providers/x.yaml`），真实文件 `dataDir/providers/x.yaml` 两路都找不到；
+       无 `path` 时核心按 URL MD5 命名，候选路径同样对不上。
+    2. `override` 只按单个 map 解析：转换工具输出的数组形式（逐项顺序生效）被当成空覆盖，
+       `additional-prefix`/`additional-suffix` 不剥离 → 节点名在载荷里对不上 → 空表。
+    3. `override` 含 `proxy-name`/`override-expr` 时直接早退空表。
+    4. 组成员身份无法解析时 id 被打上 `fallbackGroupName`，`proxyEntryEndpoints` 早退空表。
+  - 修复：节点匹配改为**正向重放核心改名管线**（`ProviderNamePipeline`：proxy-name 正则替换 →
+    additional-prefix/suffix，map 与数组形式皆可），不再需要反向剥离，`override-expr` 不再整体早退
+    （无法仿真的改名自然匹配不中，安全方向）；provider 载荷候选路径放宽为核心 home 相对路径、
+    `providers/` 布局、`providers/proxies/<md5(url)>`、URL MD5 命名四种落点全覆盖；
+    查找失败回退**全局 provider 唯一归属**（按各 provider 管线重放改名，唯一命中才采纳），
+    `fallbackGroupName` 早退移除；IPv6 字面地址的 `[]` 括号剥离；核心 DNS 响应同时扫描
+    `Answer`/`Additional` 段并剔除 fake-ip 段（198.18.0.0/15）与未指定地址。
+  - 新增 `MihomoProxyEntriesTest`（改名管线、数组形式 override、全局唯一归属、歧义拒绝、
+    载荷缺失、候选路径覆盖）；诊断日志（`ExitNodeFamily`/`MihomoEntryResolve`/`MihomoProviderEntries`）
+    按签名去重输出各段计数（entries/resolved/sockets/family + 早退原因），一次日志导出即可定位剩余断点。
 
 ## 2026-12-02：全局绕过私有网络
 

@@ -666,7 +666,6 @@ internal class MihomoRuntimeRepository(
 
     suspend fun proxyEntryEndpoints(appState: AppState, node: MihomoProxyNodeId): List<MihomoProxyEntry> =
         withContext(Dispatchers.IO) {
-            if (node.fallbackGroupName != null) return@withContext emptyList()
             val file = publishedProfileFile()
             val profile = file.readText().loadMihomoProfileObject() ?: return@withContext emptyList()
             profile.mihomoProxyEntries(
@@ -687,20 +686,35 @@ internal class MihomoRuntimeRepository(
     suspend fun resolveProxyEntryEndpoints(appState: AppState, entries: List<MihomoProxyEntry>): List<MihomoProxyEntry> =
         withContext(Dispatchers.IO) {
             val literal = entries.filter { entry -> isIpv4Address(entry.host) || isIpv6Address(entry.host) }
-            val control = localAsteriskControl(appState) ?: return@withContext literal
-            entries.filterNot { entry -> isIpv4Address(entry.host) || isIpv6Address(entry.host) }
-                .flatMap { entry ->
-                    runCatching {
-                        client.resolveHostAddresses(control, entry.host)
-                            .map { address -> MihomoProxyEntry(host = address, port = entry.port) }
-                    }.getOrElse { error ->
-                        if (error is CancellationException) throw error
-                        emptyList()
-                    }
+            val hostnames = entries.filterNot { entry -> isIpv4Address(entry.host) || isIpv6Address(entry.host) }
+            if (hostnames.isEmpty()) return@withContext literal
+            val control = localAsteriskControl(appState)
+            if (control == null) {
+                logEntryResolutionOnce("control-unavailable") {
+                    "core control unavailable; cannot map ${hostnames.size} hostname entries"
                 }
-                .plus(literal)
-                .distinct()
+                return@withContext literal
+            }
+            hostnames.flatMap { entry ->
+                val addresses = runCatching {
+                    client.resolveHostAddresses(control, entry.host)
+                }.getOrElse { error ->
+                    if (error is CancellationException) throw error
+                    logEntryResolutionOnce("dns-failed:${entry.host}") { "core DNS failed for ${entry.host}: $error" }
+                    emptyList()
+                }
+                if (addresses.isEmpty()) {
+                    logEntryResolutionOnce("dns-empty:${entry.host}") { "core DNS returned no usable address for ${entry.host}" }
+                }
+                addresses.map { address -> MihomoProxyEntry(host = address, port = entry.port) }
+            }.plus(literal).distinct()
         }
+
+    private val loggedEntryResolutions = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    private inline fun logEntryResolutionOnce(key: String, message: () -> String) {
+        if (loggedEntryResolutions.add(key)) runCatching { AndroidAppLogger.debug("MihomoEntryResolve", message()) }
+    }
 
     suspend fun probeProxyIp(appState: AppState, request: ProxyIpProbeRequest): ProxyIpProbeResponse =
         withContext(Dispatchers.IO) {
