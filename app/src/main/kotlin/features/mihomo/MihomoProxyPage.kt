@@ -132,14 +132,12 @@ import engine.mihomo.runtime.canShareProxyDelay
 import engine.mihomo.runtime.delayTestingNodeIds
 import engine.mihomo.runtime.individualDelayTests
 import features.monitoring.network.AddressFamily
-import features.monitoring.network.NetworkTransport
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.roundToInt
 import ui.layout.pageContentPaddingWithCutout
 import ui.layout.pageListPadding
@@ -156,7 +154,6 @@ private data class MihomoProxyPageRuntimeState(
     val userDelayTestAllowed: Boolean,
     val sharedProxyDelayTestAllowed: Boolean,
     val nodeDelayTesting: Set<MihomoProxyNodeId>,
-    val runtimeEpoch: Long,
     val lastError: String,
 )
 
@@ -171,7 +168,6 @@ private fun MihomoRuntimeState.toProxyPageRuntimeState() = MihomoProxyPageRuntim
     userDelayTestAllowed = canStartUserDelayTest,
     sharedProxyDelayTestAllowed = canStartSharedProxyDelayTest,
     nodeDelayTesting = nodeDelayTesting,
-    runtimeEpoch = runtimeEpoch,
     lastError = lastError,
 )
 
@@ -478,55 +474,21 @@ fun MihomoProxyPage(
         if (isMihomoProxyGroupNode(proxies, id)) emptySet() else setOf(id)
     }
     val exitNodeFamilies = remember { mutableStateMapOf<MihomoProxyNodeId, Set<AddressFamily>>() }
-    // Detection reads the single address family of the core's live connection to the entry server
-    // and keeps it on screen until the connection state changes: only a core or proxy restart, a
-    // profile reload, or a switch between Wi-Fi and cellular re-runs detection. The core only holds
-    // the entry connection while traffic flows, so detection repeats on a timer until it sees a
-    // real connection, and a result is frozen the moment it appears.
-    var networkTransport by remember { mutableStateOf(NetworkTransport.None) }
-    LaunchedEffect(services.monitoring) {
-        services.monitoring.networkTransports().collect { transport -> networkTransport = transport }
-    }
-    val exitNodeFamilyEpoch = ExitNodeFamilyEpoch(
-        proxyRunning = appState.proxyRunning,
-        runMode = appState.runMode,
-        runtimeEpoch = runtimeState.runtimeEpoch,
-        transport = networkTransport,
-        profileKey = "${appState.selectedMihomoProfileId}/${selectedProfile?.contentSha256.orEmpty()}",
-    )
-    val frozenFamilyEpoch = remember { mutableStateOf<ExitNodeFamilyEpoch?>(null) }
-    LaunchedEffect(exitNodeFamilyEpoch, selectedExitNodeIds) {
-        if (frozenFamilyEpoch.value != exitNodeFamilyEpoch) {
-            frozenFamilyEpoch.value = exitNodeFamilyEpoch
-            exitNodeFamilies.clear()
-        }
-        if (!exitNodeFamilyEpoch.proxyRunning) return@LaunchedEffect
-        while (true) {
-            val missing = selectedExitNodeIds
-                .filter { id -> id !in exitNodeFamilies }
-                .filterNot { id -> isMihomoLocalBuiltinNode(proxies, id) }
-            if (missing.isEmpty()) return@LaunchedEffect
-            // A round parses the profile and provider payloads, samples the core's sockets and
-            // writes diagnostics to the shared log file; on the main thread that froze the node
-            // pages the moment detection started, so the whole round runs on IO. Extraction
-            // results are cached by the runtime, so polling stays cheap between rounds.
-            val families = withContext(Dispatchers.IO) {
-                runCatching {
-                    val entriesById = missing.associateWith { id ->
-                        services.mihomoRuntime.proxyEntryEndpoints(appState, id)
-                    }
-                    services.monitoring.resolveExitNodeFamilies(appState, entriesById)
-                }.getOrElse { error ->
-                    if (error is CancellationException) throw error
-                    emptyMap()
-                }
-            }
-            families.forEach { (id, family) ->
-                if (family != null) {
-                    exitNodeFamilies[id] = setOf(family)
-                }
-            }
-            delay(ExitNodeFamilyRefreshIntervalMillis)
+    LaunchedEffect(
+        selectedExitNodeIds,
+        appState.selectedMihomoProfileId,
+        selectedProfile?.contentSha256,
+        appState.runMode,
+        appState.proxyRunning,
+    ) {
+        exitNodeFamilies.keys.filter { id -> id !in selectedExitNodeIds }
+            .forEach { id -> exitNodeFamilies.remove(id) }
+        if (!appState.proxyRunning) return@LaunchedEffect
+        selectedExitNodeIds.forEach { id ->
+            exitNodeFamilies[id] = runCatching {
+                val hosts = services.mihomoRuntime.proxyEntryHosts(appState, id)
+                if (hosts.isEmpty()) emptySet() else services.monitoring.resolveEntryFamilies(hosts)
+            }.getOrDefault(emptySet())
         }
     }
 
@@ -1691,17 +1653,6 @@ private fun MihomoProxyLoadingCard() {
 }
 
 private const val MihomoDelaySortRefreshMillis = 3_000L
-private const val ExitNodeFamilyRefreshIntervalMillis = 3_000L
-
-// A connection state epoch: a frozen entry family result stays valid while it is unchanged, and
-// any change (core or proxy restart, network switch, profile reload) starts detection over.
-private data class ExitNodeFamilyEpoch(
-    val proxyRunning: Boolean,
-    val runMode: Int,
-    val runtimeEpoch: Long,
-    val transport: NetworkTransport,
-    val profileKey: String,
-)
 private val MihomoProxyNodeCardHeight = 112.dp
 
 // Compact (multi-column) cards fit a two-line title, a 2dp gap and the 28dp protocol/delay line.

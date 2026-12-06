@@ -11,8 +11,7 @@ import app.modes.RunModeVpnService
 import app.modes.isRootRunMode
 import engine.mihomo.hasUsableMihomoProfile
 import engine.mihomo.loadMihomoProfileObject
-import engine.mihomo.mihomoProxyEntries
-import engine.mihomo.MihomoProxyEntry
+import engine.mihomo.mihomoProxyServers
 import engine.mihomo.mihomoLogLevelName
 import engine.mihomo.mihomoControlConfig
 import engine.mihomo.mihomoControllerSocket
@@ -21,8 +20,6 @@ import engine.network.DnsEventsUnavailable
 import engine.network.ProxyIpProbeException
 import engine.network.ProxyIpProbeRequest
 import engine.network.ProxyIpProbeResponse
-import engine.network.isIpv4Address
-import engine.network.isIpv6Address
 import engine.network.readOrCreateProxyIpProbeToken
 import engine.proxy.RuntimeRouteRule
 import engine.mihomo.selectedMihomoProfileOrNull
@@ -662,120 +659,18 @@ internal class MihomoRuntimeRepository(
     }
 
     suspend fun proxyEntryHosts(appState: AppState, node: MihomoProxyNodeId): List<String> =
-        proxyEntryEndpoints(appState, node).map(MihomoProxyEntry::host).distinct()
-
-    /**
-     * Entry extraction re-reads the published profile and, when a node's own provider cannot place
-     * it, replays every provider's naming pipeline over age-decrypted payloads. Repeating that per
-     * poll round froze the node pages, so results are cached per profile signature and node:
-     * non-empty answers live for the runtime, empty answers are retried rarely so a payload that
-     * appears after a provider update is eventually seen.
-     */
-    suspend fun proxyEntryEndpoints(appState: AppState, node: MihomoProxyNodeId): List<MihomoProxyEntry> =
         withContext(Dispatchers.IO) {
             if (node.fallbackGroupName != null) return@withContext emptyList()
             val file = publishedProfileFile()
-            val signature = "${file.path}:${file.length()}:${file.lastModified()}"
-            val epoch = state.value.runtimeEpoch
-            val cacheKey = "$signature|${node.providerName.orEmpty()}|${node.name}"
-            val cached = proxyEntryCache[cacheKey]
-            if (cached != null && cached.epoch == epoch) {
-                if (cached.entries.isNotEmpty()) return@withContext cached.entries
-                if (System.currentTimeMillis() - cached.extractedAtMillis < EmptyProxyEntryRetryMillis) {
-                    return@withContext emptyList()
-                }
-            }
-            val profile = loadMihomoProfileObjectCached(file, signature)
-            val entries = profile?.mihomoProxyEntries(
+            val profile = file.readText().loadMihomoProfileObject() ?: return@withContext emptyList()
+            profile.mihomoProxyServers(
                 nodeName = node.name,
                 providerName = node.providerName,
                 dataDir = checkNotNull(file.parentFile),
                 rootRuntime = appState.runMode.isRootRunMode(),
                 profileAgeSecretKey = appState.selectedMihomoProfileOrNull()?.ageSecretKey.orEmpty(),
-            ) ?: emptyList()
-            if (proxyEntryCache.size > ProxyEntryCacheMaxSize) {
-                proxyEntryCache.entries.removeIf { (_, value) -> value.epoch != epoch }
-            }
-            proxyEntryCache[cacheKey] = CachedProxyEntries(entries, epoch, System.currentTimeMillis())
-            entries
+            )
         }
-
-    private fun loadMihomoProfileObjectCached(file: File, signature: String): Map<String, Any?>? {
-        val cached = parsedMihomoProfile.get()
-        if (cached != null && cached.first == signature) return cached.second
-        val profile = runCatching { file.readText().loadMihomoProfileObject() }.getOrNull()
-        parsedMihomoProfile.set(profile?.let { signature to it })
-        return profile
-    }
-
-    /**
-     * The same entry endpoints with hostname servers mapped to the addresses the running core
-     * resolves for them through its own DNS, so live sockets can be attributed to the entry server
-     * exactly. Endpoints whose hostnames the core cannot resolve are dropped: nothing is ever
-     * inferred from local DNS.
-     *
-     * The core's `/dns/query` may return a rotating subset of the entry host's records while the
-     * dialer resolves another subset upstream, so every round's answers are unioned per host for
-     * the lifetime of the runtime; only a socket that is actually established can match, so stale
-     * union members cannot create false positives.
-     */
-    suspend fun resolveProxyEntryEndpoints(appState: AppState, entries: List<MihomoProxyEntry>): List<MihomoProxyEntry> =
-        withContext(Dispatchers.IO) {
-            val literal = entries.filter { entry -> isIpv4Address(entry.host) || isIpv6Address(entry.host) }
-            val hostnames = entries.filterNot { entry -> isIpv4Address(entry.host) || isIpv6Address(entry.host) }
-            if (hostnames.isEmpty()) return@withContext literal
-            val control = localAsteriskControl(appState)
-            if (control == null) {
-                logEntryResolutionOnce("control-unavailable") {
-                    "core control unavailable; cannot map ${hostnames.size} hostname entries"
-                }
-                return@withContext literal
-            }
-            val epoch = state.value.runtimeEpoch
-            if (resolvedHostAddressesEpoch.getAndSet(epoch) != epoch) resolvedHostAddresses.clear()
-            hostnames.flatMap { entry ->
-                val addresses = runCatching {
-                    client.resolveHostAddresses(control, entry.host)
-                }.getOrElse { error ->
-                    if (error is CancellationException) throw error
-                    logEntryResolutionOnce("dns-failed:${entry.host}") { "core DNS failed for ${entry.host}: $error" }
-                    emptyList()
-                }
-                val merged = if (addresses.isEmpty()) {
-                    resolvedHostAddresses[entry.host]?.toList() ?: emptyList()
-                } else {
-                    resolvedHostAddresses
-                        .computeIfAbsent(entry.host) { java.util.concurrent.ConcurrentHashMap.newKeySet<String>() }
-                        .apply { addAll(addresses) }
-                        .toList()
-                }
-                if (merged.isEmpty()) {
-                    logEntryResolutionOnce("dns-empty:${entry.host}") { "core DNS returned no usable address for ${entry.host}" }
-                }
-                merged.map { address -> MihomoProxyEntry(host = address, port = entry.port) }
-            }.plus(literal).distinct()
-        }
-
-    /** Per-host union of the core DNS answers seen in this runtime, across polling rounds. */
-    private val resolvedHostAddresses =
-        java.util.concurrent.ConcurrentHashMap<String, MutableSet<String>>()
-    private val resolvedHostAddressesEpoch = java.util.concurrent.atomic.AtomicLong(Long.MIN_VALUE)
-
-    private data class CachedProxyEntries(
-        val entries: List<MihomoProxyEntry>,
-        val epoch: Long,
-        val extractedAtMillis: Long,
-    )
-
-    private val proxyEntryCache = java.util.concurrent.ConcurrentHashMap<String, CachedProxyEntries>()
-    private val parsedMihomoProfile =
-        java.util.concurrent.atomic.AtomicReference<Pair<String, Map<String, Any?>>?>(null)
-
-    private val loggedEntryResolutions = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
-
-    private inline fun logEntryResolutionOnce(key: String, message: () -> String) {
-        if (loggedEntryResolutions.add(key)) runCatching { AndroidAppLogger.debug("MihomoEntryResolve", message()) }
-    }
 
     suspend fun probeProxyIp(appState: AppState, request: ProxyIpProbeRequest): ProxyIpProbeResponse =
         withContext(Dispatchers.IO) {
@@ -1066,9 +961,7 @@ internal class MihomoRuntimeRepository(
     ) {
         when (backend) {
             MihomoRuntimeBackend.Bridge -> {
-                if (appState.runMode == RunModeVpnService &&
-                    (appState.proxyRunning || VpnSession.isRunning(appContext))
-                ) {
+                if (appState.runMode == RunModeVpnService && VpnSession.isRunning(appContext)) {
                     AndroidMihomoRuntime.releaseStandby()
                     throw ConnectException("VPN session owns the Mihomo runtime")
                 }
@@ -1219,11 +1112,13 @@ internal class MihomoRuntimeRepository(
         val signatureMatches = synchronized(runtimeStateLock) {
             preparedRuntimeSignature == signature
         }
-        val vpnOwnsRuntime = appState.runMode == RunModeVpnService &&
-            (appState.proxyRunning || VpnSession.isRunning(appContext))
         return signatureMatches && when (signature.backend) {
-            MihomoRuntimeBackend.Bridge -> AndroidMihomoRuntime.isLoaded() && !vpnOwnsRuntime
-            MihomoRuntimeBackend.Api -> vpnOwnsRuntime || !AndroidMihomoRuntime.isLoaded()
+            MihomoRuntimeBackend.Bridge -> AndroidMihomoRuntime.isLoaded() &&
+                !(appState.runMode == RunModeVpnService && VpnSession.isRunning(appContext))
+            MihomoRuntimeBackend.Api -> {
+                appState.runMode == RunModeVpnService && VpnSession.isRunning(appContext) ||
+                        !AndroidMihomoRuntime.isLoaded()
+            }
         }
     }
 
@@ -1621,9 +1516,7 @@ private fun Throwable.isTransientControlConnectionFailure(): Boolean {
 private fun AppState.mihomoRuntimeBackend(context: Context): MihomoRuntimeBackend {
     return if (
         usesRawMihomoConfig() || proxyRunning && runMode.isRootRunMode() ||
-        // While the VPN service runs — or is starting — the in-process standby core must never
-        // take over: proxyRunning covers the long start-up tail the session probe can miss.
-        runMode == RunModeVpnService && (proxyRunning || VpnSession.isRunning(context))
+        runMode == RunModeVpnService && VpnSession.isRunning(context)
     ) {
         MihomoRuntimeBackend.Api
     } else {
@@ -1715,8 +1608,3 @@ private fun AppState.mihomoRuntimeConfigKey(backend: MihomoRuntimeBackend): Int 
 private fun AppState.exposeBridgePorts(): Boolean {
     return proxyRunning && !runMode.isRootRunMode()
 }
-
-/** How long an empty entry extraction answer is trusted before the providers are scanned again. */
-private const val EmptyProxyEntryRetryMillis = 60_000L
-
-private const val ProxyEntryCacheMaxSize = 256

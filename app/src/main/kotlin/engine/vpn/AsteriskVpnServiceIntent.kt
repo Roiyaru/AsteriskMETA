@@ -22,7 +22,6 @@ import engine.proxy.LocalProxyOptions
 import engine.mihomo.MihomoCoreLogPaths
 import engine.mihomo.DefaultMihomoTunCongestionController
 import engine.mihomo.binding.model.ConfigurationOverride
-import engine.network.CoreSocketEndpoint
 import features.logs.AndroidAppLogger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -42,12 +41,6 @@ internal object AsteriskVpnServiceIntents {
      * itself and answers through the reply.
      */
     const val ACTION_QUERY_PROCESS_STATS = "app.action.QUERY_VPN_PROCESS_STATS"
-
-    /**
-     * Asks the running service for the established connections of its own process, which hosts
-     * the core. Only that process can read its socket table, so it samples itself and answers.
-     */
-    const val ACTION_QUERY_CORE_SOCKETS = "app.action.QUERY_VPN_CORE_SOCKETS"
     const val ACTION_FINISH_RESUME = "app.action.FINISH_VPN_RESUME"
     const val ACTION_UPDATE_AGE_SECRET_KEY = "app.action.UPDATE_VPN_AGE_SECRET_KEY"
 
@@ -93,12 +86,6 @@ internal object AsteriskVpnServiceIntents {
     fun queryProcessStatsIntent(context: Context): Intent {
         return Intent(context, AsteriskVpnService::class.java).apply {
             action = ACTION_QUERY_PROCESS_STATS
-        }
-    }
-
-    fun queryCoreSocketsIntent(context: Context): Intent {
-        return Intent(context, AsteriskVpnService::class.java).apply {
-            action = ACTION_QUERY_CORE_SOCKETS
         }
     }
 }
@@ -165,42 +152,6 @@ private fun Bundle.toProcessStats(): VpnProcessStats? {
     )
 }
 
-internal fun ResultReceiver.sendCoreSockets(endpoints: List<CoreSocketEndpoint>?) {
-    if (endpoints == null) {
-        send(ServiceReplyFailure, null)
-        return
-    }
-    send(
-        ServiceReplySuccess,
-        Bundle().apply {
-            putStringArrayList(
-                EXTRA_CORE_SOCKETS,
-                ArrayList(endpoints.map(CoreSocketEndpoint::toReplyToken)),
-            )
-        },
-    )
-}
-
-/** Asks the VPN Service for its established connections; null when it is not running or does not answer. */
-internal suspend fun queryServiceCoreSockets(context: Context, timeoutMillis: Long): List<CoreSocketEndpoint>? {
-    val reply = CompletableDeferred<List<CoreSocketEndpoint>?>()
-    val intent = AsteriskVpnServiceIntents.queryCoreSocketsIntent(context)
-    intent.putServiceReply(
-        object : ResultReceiver(null) {
-            override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
-                reply.complete(
-                    resultData?.takeIf { resultCode == ServiceReplySuccess }?.toCoreSockets(),
-                )
-            }
-        },
-    )
-    if (runCatching { context.startService(intent) }.isFailure) return null
-    return withTimeoutOrNull(timeoutMillis.milliseconds) { reply.await() }
-}
-
-private fun Bundle.toCoreSockets(): List<CoreSocketEndpoint> =
-    getStringArrayList(EXTRA_CORE_SOCKETS).orEmpty().mapNotNull(String::toCoreSocketEndpointOrNull)
-
 private const val EXTRA_SERVICE_REPLY = "service_reply"
 private const val EXTRA_SERVICE_REPLY_MESSAGE = "message"
 private const val EXTRA_SERVICE_PROCESS = "service_process"
@@ -222,7 +173,6 @@ private const val EXTRA_STATS_CPU_TIME_MILLIS = "stats_cpu_time_millis"
 private const val EXTRA_STATS_START_ELAPSED_REALTIME_MILLIS = "stats_start_elapsed_realtime_millis"
 private const val EXTRA_STATS_ELAPSED_REALTIME_MILLIS = "stats_elapsed_realtime_millis"
 private const val EXTRA_STATS_PROC_STATM = "stats_proc_statm"
-private const val EXTRA_CORE_SOCKETS = "core_sockets"
 
 internal fun Intent.putServiceReply(reply: ResultReceiver) {
     putExtra(EXTRA_SERVICE_REPLY, reply)

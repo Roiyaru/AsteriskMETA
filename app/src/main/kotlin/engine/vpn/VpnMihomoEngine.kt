@@ -78,9 +78,6 @@ internal class VpnMihomoEngine(
             error(context.getString(R.string.error_vpn_permission_denied))
         }
         try {
-            // From here until the session end is confirmed the runtime belongs to the service,
-            // including while the profile is compiled and the tunnel is established.
-            VpnSession.markExpected()
             val config = VpnMihomoConfigFactory.create(context, request)
             stopLogStream()
             clearVpnServiceLogsAsApp(File(config.coreLogPaths.logDirectoryPath()), LogTag)
@@ -94,7 +91,6 @@ internal class VpnMihomoEngine(
                 AsteriskVpnService.start(context = context, config = config)
             }
         } catch (error: Throwable) {
-            VpnSession.clearExpected()
             if (error is CancellationException) throw error
             AndroidAppLogger.error(LogTag, "Failed to start VPN Service", error)
             throw error
@@ -103,12 +99,7 @@ internal class VpnMihomoEngine(
 
     override suspend fun stop(): ProxyEngineStatus {
         // Without a session there is nothing to stop, and asking would launch the service process.
-        if (runtimeRunning()) {
-            AsteriskVpnService.stop(context)
-            // The stop answers only once the tunnel is down, or not at all when the service
-            // already died with it; either way the remembered start is over.
-            VpnSession.clearExpected()
-        }
+        if (runtimeRunning()) AsteriskVpnService.stop(context)
         return status()
     }
 

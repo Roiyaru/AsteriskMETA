@@ -43,16 +43,6 @@ internal object VpnSession {
     @Volatile
     private var ownedHere = false
 
-    /**
-     * Whether this process started a session and has not learned it ended. The file-lock probe
-     * has been observed to miss a live session on real devices, which handed the in-process
-     * runtime to callers while the service still owned it; this memory closes that window. It
-     * lives only in the process that started the session, is cleared the moment the session end
-     * is confirmed (watch, stop, or a failed start), and is lost with the process.
-     */
-    @Volatile
-    private var expectedHere = false
-
     /** Whether a thread of this process waits on the session lock; written under [probeLock]. */
     @Volatile
     private var watching = false
@@ -91,20 +81,6 @@ internal object VpnSession {
     }
 
     /**
-     * Remembers that this process started a session, from the moment the start begins until its
-     * end is confirmed. Probes made while the service establishes the tunnel — or while the lock
-     * probe fails on a live session — must not hand the in-process runtime to callers.
-     */
-    fun markExpected() {
-        expectedHere = true
-    }
-
-    /** Forgets the session this process started; its end has been confirmed. */
-    fun clearExpected() {
-        expectedHere = false
-    }
-
-    /**
      * Whether the service process currently holds the session. Probes from other processes are
      * serialized because two overlapping probes in one process would throw.
      */
@@ -115,7 +91,7 @@ internal object VpnSession {
 
     /** Reads the session without treating an I/O failure as a stopped tunnel. */
     fun readRunning(context: Context): Boolean {
-        if (ownedHere || expectedHere) return true
+        if (ownedHere) return true
         val file = file(context)
         return synchronized(probeLock) {
             if (!file.isFile) return@synchronized false
@@ -172,11 +148,7 @@ internal object VpnSession {
                 watching = false
             }
             // A failed wait reports nothing; the next status probe arms a new watch.
-            if (released) {
-                // The lock is gone however the session ended, so the remembered start goes too.
-                expectedHere = false
-                mutableEnded.tryEmit(Unit)
-            }
+            if (released) mutableEnded.tryEmit(Unit)
         }
     }
 
