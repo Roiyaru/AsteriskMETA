@@ -1,6 +1,6 @@
 # PROGRESS.md
 
-最后更新：2026-12-06 18:40（本地时间）
+最后更新：2026-12-06 20:45（本地时间）
 
 ## 2026-12-06：出口节点显示 IPv4/IPv6 + 合并上游新基线
 
@@ -36,6 +36,12 @@
     `NetworkModels.selectEntryFamily(entries, sockets)` 只在存在到入口服务器的实时连接且地址族一致时返回，
     否则 null（不显示）。含单测 `SelectEntryFamilyTest`。
   - 已知边界：域名单入口只能按端口匹配；若同端口存在多个不同地址族的实时连接，按「不一致」处理不显示。
+  - CI 修复（`bca445d`）：`MonitoringRepository` 构造参数 `rootAccess` 缺 `val`，成员函数
+    `rootCoreSockets()` 内不可见导致编译失败（`Unresolved reference 'rootAccess'` 及 `errno`/`stdout`
+    级联错误）；从云端 job 日志定位后改为 `private val`，未做本地构建。
+  - 云端验证通过：CI Build（run 47649613668）与 Build Release APKs（run 47649613699）均 success。
+  - pre-release `v1.3.3-dev-187`（version code 682）已发布，说明仅含本次工作内容，应用名
+    `AsteriskMETA Dev`，产物 `AsteriskMETA_1.3.3-ameta-pre-682-arm64-v8a.apk`。
 
 ## 2026-12-02：全局绕过私有网络
 
