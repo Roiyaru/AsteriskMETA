@@ -4,14 +4,21 @@
 package features.monitoring
 
 import android.content.Context
+import app.AppState
 import android.os.SystemClock
 import app.modes.RunModeVpnService
 import app.modes.isRootRunMode
 import data.AndroidAppStateStore
-import engine.mihomo.MihomoProxyEntry
+import engine.network.CoreSocketEndpoint
+import engine.network.parseProcNetSockets
+import engine.network.parseSocketInodes
+import engine.root.runtime.RootSupervisorController
+import engine.root.runtime.runningCorePid
+import engine.vpn.AsteriskVpnService
 import engine.mihomo.raw.loadSelectedRawConfig
 import engine.mihomo.raw.usesRawMihomoConfig
 import engine.mihomo.runtime.MihomoConnection
+import engine.mihomo.runtime.MihomoProxyNodeId
 import engine.mihomo.runtime.MihomoConnectionsState
 import engine.mihomo.runtime.MihomoRuntimeRepository
 import engine.mihomo.runtime.connectionCounts
@@ -27,6 +34,7 @@ import features.monitoring.network.AndroidNetworkMonitor
 import features.monitoring.network.PublicNetworkProbeClient
 import features.monitoring.network.PublicNetworkProbeMemoryCache
 import features.monitoring.network.PublicProbeProxy
+import features.monitoring.network.selectEntryFamily
 import features.monitoring.network.applyPublicProbeAttempt
 import features.monitoring.network.applyPublicProbeAttempts
 import features.monitoring.resource.AndroidProcessStatsSource
@@ -63,7 +71,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import system.AndroidRootShellGateway
+import system.ShellExecOptions
 import utils.encodeBase64
+import utils.shellQuote
 import java.net.InetSocketAddress
 import java.net.Proxy
 import kotlin.time.Duration.Companion.milliseconds
@@ -77,6 +87,7 @@ internal class MonitoringRepository(
 ) {
     private val appContext = context.applicationContext
     private val processStatsSource = AndroidProcessStatsSource(context, rootAccess)
+    private val rootSupervisor = RootSupervisorController(context, rootAccess)
     private val networkMonitor = AndroidNetworkMonitor(context)
     private val publicNetworkProbeClient = PublicNetworkProbeClient(
         proxyProvider = { resolvePublicProbeProxy() },
@@ -200,9 +211,44 @@ internal class MonitoringRepository(
 
     suspend fun probeProxyEntry(hosts: List<String>, family: AddressFamily?) = networkMonitor.probeProxyEntry(hosts, family)
 
-    /** The address family the proxy entry connection uses; null when it cannot be determined. */
-    suspend fun resolveEntryFamily(entries: List<MihomoProxyEntry>): AddressFamily? =
-        networkMonitor.resolveEntryFamily(entries)
+    /**
+     * The address family of the live connection from the core to the selected exit node's entry
+     * server, or null when there is no such connection. Nothing is inferred from local state.
+     */
+    suspend fun resolveExitNodeFamily(appState: AppState, node: MihomoProxyNodeId): AddressFamily? {
+        if (!appState.proxyRunning) return null
+        val entries = mihomoRuntime.proxyEntryEndpoints(appState, node)
+        if (entries.isEmpty()) return null
+        val sockets = coreSockets(appState) ?: return null
+        return selectEntryFamily(entries, sockets)
+    }
+
+    private suspend fun coreSockets(appState: AppState): List<CoreSocketEndpoint>? = when {
+        appState.runMode == RunModeVpnService -> AsteriskVpnService.queryCoreSockets(appContext)
+        appState.runMode.isRootRunMode() -> rootCoreSockets()
+        else -> null
+    }
+
+    private suspend fun rootCoreSockets(): List<CoreSocketEndpoint>? {
+        val pid = runCatching { rootSupervisor.runningCorePid() }.getOrNull() ?: return null
+        val command = $$"""
+            pid=$${pid.toString().shellQuote()}
+            cat "/proc/$pid/net/tcp" "/proc/$pid/net/tcp6" 2>/dev/null
+            printf '%s\n' '---FDS---'
+            ls -l "/proc/$pid/fd" 2>/dev/null
+        """.trimIndent()
+        val result = runCatching {
+            rootAccess.exec(command, ShellExecOptions(logFailure = false))
+        }.getOrNull() ?: return null
+        if (result.errno != 0) return null
+        val separator = result.stdout.indexOf(CoreSocketTableSeparator)
+        if (separator < 0) return null
+        val tables = result.stdout.substring(0, separator)
+        val inodes = parseSocketInodes(result.stdout.substring(separator))
+        return listOf(false, true).flatMap { ipv6 ->
+            parseProcNetSockets(tables, ipv6)
+        }.filter { endpoint -> endpoint.inode in inodes }
+    }
 
     fun refreshPublicNetworkProbe(family: AddressFamily? = null) {
         if (!networkPageWasVisible) return
@@ -711,3 +757,5 @@ private fun List<MihomoConnection>.sumKnownRates(selector: (MihomoConnection) ->
 
 private const val MemoryMonitoringIntervalMillis = 3_000L
 private const val LogTag = "MonitoringRepository"
+
+private const val CoreSocketTableSeparator = "---FDS---"

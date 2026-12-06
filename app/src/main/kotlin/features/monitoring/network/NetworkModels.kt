@@ -5,6 +5,8 @@ package features.monitoring.network
 
 import engine.network.isIpv4Address
 import engine.network.isIpv6Address
+import engine.network.CoreSocketEndpoint
+import engine.mihomo.MihomoProxyEntry
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -25,6 +27,28 @@ internal fun entryAddressFamilies(addresses: List<InetAddress>): Set<AddressFami
     if (addresses.any { address -> address is Inet4Address }) families += AddressFamily.Ipv4
     if (addresses.any { address -> address is Inet6Address }) families += AddressFamily.Ipv6
     return families
+}
+
+/**
+ * The address family of the live connection to a proxy entry server, or null when the core has no
+ * connection to it or its live connections disagree. Only real connections count: nothing is
+ * derived from local resolution or from the configured address.
+ */
+internal fun selectEntryFamily(
+    entries: List<MihomoProxyEntry>,
+    sockets: List<CoreSocketEndpoint>,
+): AddressFamily? {
+    val matched = entries.flatMap { entry ->
+        val port = entry.port ?: return@flatMap emptyList<CoreSocketEndpoint>()
+        val literal = entry.host.takeIf { host -> isIpv4Address(host) || isIpv6Address(host) }
+            ?.let { host -> runCatching { InetAddress.getByName(host) }.getOrNull() }
+        sockets.filter { socket ->
+            socket.remotePort == port && (literal == null || socket.remoteAddress == literal)
+        }
+    }.distinct()
+    if (matched.isEmpty()) return null
+    val families = entryAddressFamilies(matched.map(CoreSocketEndpoint::remoteAddress))
+    return families.singleOrNull()
 }
 
 internal enum class NetworkTransport {

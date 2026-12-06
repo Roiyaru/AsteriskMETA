@@ -486,10 +486,7 @@ fun MihomoProxyPage(
         if (!appState.proxyRunning) return@LaunchedEffect
         selectedExitNodeIds.forEach { id ->
             exitNodeFamilies.remove(id)
-            val family = runCatching {
-                val entries = services.mihomoRuntime.proxyEntryEndpoints(appState, id)
-                if (entries.isEmpty()) null else services.monitoring.resolveEntryFamily(entries)
-            }.getOrNull()
+            val family = runCatching { services.monitoring.resolveExitNodeFamily(appState, id) }.getOrNull()
             if (family != null) exitNodeFamilies[id] = family
         }
     }

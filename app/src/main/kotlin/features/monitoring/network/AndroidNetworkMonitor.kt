@@ -7,7 +7,6 @@ import engine.network.withProxyAuthenticator
 import engine.network.ProxyCredentials
 import engine.network.isIpv4Address
 import engine.network.isIpv6Address
-import engine.mihomo.MihomoProxyEntry
 import engine.proxy.LocalProxyLoopbackAddress
 import engine.proxy.LocalProxyRuntime
 import android.content.Context
@@ -31,7 +30,6 @@ import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
-import java.net.Socket
 import java.net.URI
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.EmptyCoroutineContext
@@ -56,48 +54,6 @@ internal class AndroidNetworkMonitor(context: Context) {
         }
     }
 
-    /**
-     * The address family the proxy entry connection actually uses, shown for the selected exit
-     * node. An explicit `ip-version` wins; otherwise a single resolvable family is used as is,
-     * and a dual-stack entry host is decided by which family reaches the server first.
-     */
-    suspend fun resolveEntryFamily(entries: List<MihomoProxyEntry>): AddressFamily? = withContext(Dispatchers.IO) {
-        val declared = entries.firstNotNullOfOrNull { entry -> entry.declaredFamily() }
-        if (declared != null) return@withContext declared
-        val preferred = entries.firstNotNullOfOrNull { entry -> entry.preferredFamily() }
-        val underlying = underlyingNetwork()
-        val resolved = entries.flatMap { entry ->
-            resolveEntryAddresses(listOf(entry.host), family = null, underlying = underlying)
-                .map { address -> address to entry.port }
-        }
-        val families = entryAddressFamilies(resolved.map { it.first })
-        if (families.size == 1) return@withContext families.first()
-        if (families.isEmpty()) return@withContext null
-        // Dual-stack entry: the family that reaches the server first carries the traffic.
-        val fastest = families.mapNotNull { family ->
-            val latency = resolved
-                .filter { (address, _) -> address.entryFamily() == family }
-                .mapNotNull { (address, port) -> port?.let { connectMillis(underlying, address, it) } }
-                .minOrNull() ?: return@mapNotNull null
-            family to latency
-        }
-        fastest.minByOrNull { it.second }?.first
-            ?: preferred?.takeIf { it in families }
-    }
-
-    private fun connectMillis(network: Network?, address: InetAddress, port: Int): Long? {
-        val socket = runCatching { network?.socketFactory?.createSocket() ?: Socket() }.getOrNull() ?: return null
-        return try {
-            val startedAt = SystemClock.elapsedRealtime()
-            socket.connect(InetSocketAddress(address, port), EntryConnectTimeoutMillis)
-            SystemClock.elapsedRealtime() - startedAt
-        } catch (_: Exception) {
-            null
-        } finally {
-            runCatching { socket.close() }
-        }
-    }
-
     private fun underlyingNetwork(): Network? = networks.snapshot().firstOrNull { network ->
         connectivityManager.getNetworkCapabilities(network)?.let { capabilities ->
             capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
@@ -118,29 +74,9 @@ internal class AndroidNetworkMonitor(context: Context) {
                 else (underlying?.getAllByName(name) ?: InetAddress.getAllByName(name)).toList()
             }.getOrDefault(emptyList())
         }.distinct().filter { address ->
-            family == null || address.entryFamily() == family
+            family == null || (address is Inet4Address) == (family == AddressFamily.Ipv4)
         }
     }
-}
-
-private const val EntryConnectTimeoutMillis = 3_000
-
-private fun MihomoProxyEntry.declaredFamily(): AddressFamily? = when (ipVersion.trim().lowercase()) {
-    "ipv4" -> AddressFamily.Ipv4
-    "ipv6" -> AddressFamily.Ipv6
-    else -> null
-}
-
-private fun MihomoProxyEntry.preferredFamily(): AddressFamily? = when (ipVersion.trim().lowercase()) {
-    "ipv4-prefer", "ipv4prefer" -> AddressFamily.Ipv4
-    "ipv6-prefer", "ipv6prefer" -> AddressFamily.Ipv6
-    else -> null
-}
-
-private fun InetAddress.entryFamily(): AddressFamily? = when (this) {
-    is Inet4Address -> AddressFamily.Ipv4
-    is Inet6Address -> AddressFamily.Ipv6
-    else -> null
 }
 
 private fun resolveEntryProbeProxy(): PublicProbeProxy {

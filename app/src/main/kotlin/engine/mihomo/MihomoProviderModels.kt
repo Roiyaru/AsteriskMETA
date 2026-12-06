@@ -79,7 +79,6 @@ internal fun String.hasMihomoProviders(): Boolean {
 internal data class MihomoProxyEntry(
     val host: String,
     val port: Int? = null,
-    val ipVersion: String = "",
 )
 
 internal fun Map<String, Any?>.mihomoProxyEntries(
@@ -135,7 +134,7 @@ private fun Map<*, *>.toMihomoProxyEntry(): MihomoProxyEntry? {
         is String -> value.trim().toIntOrNull()
         else -> null
     }?.takeIf { it in 1..65535 }
-    return MihomoProxyEntry(host = host, port = port, ipVersion = this["ip-version"].asProviderTextOrNull().orEmpty())
+    return MihomoProxyEntry(host = host, port = port)
 }
 
 internal fun String.mihomoRemoteProviderFiles(

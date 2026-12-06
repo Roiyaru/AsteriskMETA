@@ -24,6 +24,18 @@
   上游提交列表；pre 包应用名改为 `AsteriskMETA Dev`（包名仍为 `org.asterisk.zcc.ameta.pre`）。
 - 踩坑：首版把双栈显示成 `IPv4/IPv6`，用户要求只显示主要流量实际走的那一个；
   CI 单测曾抓出 `linkedSetOf` 保序导致 `IPv6/IPv4` 的顺序问题（`9cc1d7b` 前已修）。
+- **第三轮（用户要求：不能以本地信息为准，读不到实时流量信息就不显示）**：
+  - 移除基于本地 DNS 解析 + 本机 TCP 测速 + `ip-version` 的判定（`AndroidNetworkMonitor.resolveEntryFamily`
+    及 `connectMillis`/`declaredFamily`/`preferredFamily` 全部删除，`MihomoProxyEntry` 去掉 `ipVersion`）。
+  - 新增 `engine/network/CoreSockets.kt`：`parseProcNetSockets`（解析 `/proc/<pid>/net/tcp{,6}`，
+    仅保留 `st=01` 已建立连接）、`parseSocketInodes`（从 fd 链接取 `socket:[inode]`），含单测。
+  - 新增 `engine/vpn/VpnCoreSockets.kt` + `ACTION_QUERY_CORE_SOCKETS`：`AsteriskVpnService` 自采样
+    `/proc/self/net/tcp{,6}` 与 `/proc/self/fd` 并通过 ResultReceiver 回传；`AsteriskVpnService.queryCoreSockets`。
+  - `MonitoringRepository.resolveExitNodeFamily(appState, node)`：VPN 走服务查询（不触碰 ROOT），
+    ROOT 用 `RootSupervisorController.runningCorePid()` + root 读 `/proc/<pid>/...`；
+    `NetworkModels.selectEntryFamily(entries, sockets)` 只在存在到入口服务器的实时连接且地址族一致时返回，
+    否则 null（不显示）。含单测 `SelectEntryFamilyTest`。
+  - 已知边界：域名单入口只能按端口匹配；若同端口存在多个不同地址族的实时连接，按「不一致」处理不显示。
 
 ## 2026-12-02：全局绕过私有网络
 
