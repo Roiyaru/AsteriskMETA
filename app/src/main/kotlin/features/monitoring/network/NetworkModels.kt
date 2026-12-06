@@ -31,8 +31,10 @@ internal fun entryAddressFamilies(addresses: List<InetAddress>): Set<AddressFami
 
 /**
  * The address family of the live connection to a proxy entry server, or null when the core has no
- * connection to it or its live connections disagree. Only real connections count: nothing is
- * derived from local resolution or from the configured address.
+ * connection to it. Only real connections count: every entry must already carry a literal address
+ * resolved by the core itself, so nothing is derived from local resolution or from the configured
+ * address. When live connections to the entry server use both families at once, the family carrying
+ * more of them is the main one; an even split has no main family and reports nothing.
  */
 internal fun selectEntryFamily(
     entries: List<MihomoProxyEntry>,
@@ -42,14 +44,20 @@ internal fun selectEntryFamily(
         val port = entry.port ?: return@flatMap emptyList<CoreSocketEndpoint>()
         val literal = entry.host.takeIf { host -> isIpv4Address(host) || isIpv6Address(host) }
             ?.let { host -> runCatching { InetAddress.getByName(host) }.getOrNull() }
+            ?: return@flatMap emptyList<CoreSocketEndpoint>()
         sockets.filter { socket ->
-            socket.remotePort == port && (literal == null || socket.remoteAddress == literal)
+            socket.remotePort == port && socket.remoteAddress == literal
         }
     }.distinct()
     if (matched.isEmpty()) return null
-    val families = entryAddressFamilies(matched.map(CoreSocketEndpoint::remoteAddress))
-    return families.singleOrNull()
+    val counts = matched.groupingBy { socket -> entryAddressFamily(socket.remoteAddress) }.eachCount()
+    val top = counts.maxByOrNull { (_, count) -> count } ?: return null
+    val runnerUpCount = counts.filterKeys { family -> family != top.key }.values.maxOrNull() ?: 0
+    return top.key.takeIf { top.value > runnerUpCount }
 }
+
+private fun entryAddressFamily(address: InetAddress): AddressFamily =
+    if (address is Inet6Address) AddressFamily.Ipv6 else AddressFamily.Ipv4
 
 internal enum class NetworkTransport {
     None,

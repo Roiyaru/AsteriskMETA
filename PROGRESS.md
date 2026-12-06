@@ -1,6 +1,6 @@
 # PROGRESS.md
 
-最后更新：2026-12-06 22:15（本地时间）
+最后更新：2026-12-06 23:33（本地时间）
 
 ## 2026-12-06：出口节点显示 IPv4/IPv6 + 合并上游新基线
 
@@ -53,6 +53,25 @@
     无连接/无法匹配不显示）。入口端点一轮解析缓存复用、为空时逐轮重试（provider 文件延迟就绪可恢复）。
   - `MonitoringRepository.resolveExitNodeFamily` 拆出 `(appState, entries)` 重载供轮询复用，
     旧 `(appState, node)` 委托之；`SelectEntryFamilyTest` 语义不变。
+- **第五轮（684 仍不显示 + 用户重定义检测逻辑）**：
+  - 根因（684 仍无标签）：`selectEntryFamily` 对**域名入口只按端口**匹配套接字（字面 IP 才比地址）。
+    机场节点几乎全走 443，健康检查对全组节点的入口连接把同端口套接字池灌成 v4/v6 混杂，
+    `singleOrNull()` 恒为 null → 永不显示。设备日志证实节点（`[Car] HK 1|2.0x|SZ`、`[SNTP] SG03`）
+    在 22:52 前后确有真实连接在用（core.log `[TCP] ... using Final[[Car]🇭🇰 HK 1|2.0x|SZ]` 等），
+    匹配环节是唯一断点。
+  - 匹配修复：域名入口先经**核心自身 DNS**（外部控制 API `GET /dns/query`，A+AAAA）映射为字面地址，
+    再按「地址+端口」与核心 `/proc` 真实套接字精确匹配（`MihomoControlClient.resolveHostAddresses`、
+    `MihomoRuntimeRepository.resolveProxyEntryEndpoints`；无法解析的入口直接不匹配、不显示）。
+    仍不使用本地 DNS/本机测速/`ip-version`；判定依据依旧只有核心进程的实时已建立连接。
+  - 双栈裁决改为「主要流量走哪个显示哪个」：匹配连接按族计数取多数，平票不显示；
+    `SelectEntryFamilyTest` 重写覆盖新契约（字面地址精确匹配、主机名不推断、多数族、平票隐藏）。
+  - 检测逻辑按用户新定义重做（`MihomoProxyPage`）：连接状态（核心启停 `runtimeEpoch`、代理启停
+    `proxyRunning`、WiFi/数据切换 `NetworkTransport`、配置重载 profileKey）构成「状态纪元」；
+    纪元内检测到结果即冻结显示并暂停轮询，状态未变一直保持上一次结果（不再因连接消失即隐藏）；
+    纪元变化（含核心关闭/启动、代理关闭/启动、网络切换）才清空重检。网络切换事件源：
+    `AndroidNetworks.versions`（网络增删回调）→ `AndroidNetworkMonitor.transports()` →
+    `MonitoringRepository.networkTransports()`。
+  - `MihomoProxyPageRuntimeState` 增加 `runtimeEpoch` 供纪元判定；`SelectEntryFamilyTest` 同步改写。
 
 ## 2026-12-02：全局绕过私有网络
 

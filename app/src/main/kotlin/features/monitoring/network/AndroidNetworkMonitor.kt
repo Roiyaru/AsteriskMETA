@@ -21,6 +21,10 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -44,6 +48,12 @@ internal class AndroidNetworkMonitor(context: Context) {
     fun snapshot(): LocalNetworkSnapshot {
         return connectivityManager.readLocalNetworkSnapshot(networks.snapshot())
     }
+
+    /** Transport of the underlying (non-VPN) network, re-emitted whenever available networks change. */
+    fun transports(): Flow<NetworkTransport> = networks.versions
+        .map { snapshot().transport }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.IO)
 
     suspend fun probeProxyEntry(hosts: List<String>, family: AddressFamily?): List<PublicAddressProbeResult> {
         val addresses = withContext(Dispatchers.IO) {

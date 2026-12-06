@@ -32,6 +32,7 @@ import features.monitoring.dns.DnsMonitorCollector
 import features.monitoring.dns.DnsMonitorTarget
 import features.monitoring.network.AddressFamily
 import features.monitoring.network.AndroidNetworkMonitor
+import features.monitoring.network.NetworkTransport
 import features.monitoring.network.PublicNetworkProbeClient
 import features.monitoring.network.PublicNetworkProbeMemoryCache
 import features.monitoring.network.PublicProbeProxy
@@ -220,15 +221,21 @@ internal class MonitoringRepository(
         resolveExitNodeFamily(appState, mihomoRuntime.proxyEntryEndpoints(appState, node))
 
     /**
-     * The same verdict for callers that poll: the entry endpoints can be resolved once and
-     * reused across samples while only the live sockets are re-read.
+     * The same verdict for callers that poll: the entry endpoints are mapped to the addresses the
+     * core itself resolves so live sockets can be matched to the entry server exactly, while the
+     * live sockets are re-read on every call.
      */
     suspend fun resolveExitNodeFamily(appState: AppState, entries: List<MihomoProxyEntry>): AddressFamily? {
         if (!appState.proxyRunning) return null
         if (entries.isEmpty()) return null
+        val resolved = mihomoRuntime.resolveProxyEntryEndpoints(appState, entries)
+        if (resolved.isEmpty()) return null
         val sockets = coreSockets(appState) ?: return null
-        return selectEntryFamily(entries, sockets)
+        return selectEntryFamily(resolved, sockets)
     }
+
+    /** Re-emits the underlying network transport whenever networks change (Wi-Fi/cellular switches). */
+    fun networkTransports(): Flow<NetworkTransport> = networkMonitor.transports()
 
     private suspend fun coreSockets(appState: AppState): List<CoreSocketEndpoint>? = when {
         appState.runMode == RunModeVpnService -> AsteriskVpnService.queryCoreSockets(appContext)

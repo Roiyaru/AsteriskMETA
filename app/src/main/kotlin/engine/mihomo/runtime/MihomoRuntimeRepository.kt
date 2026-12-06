@@ -21,6 +21,8 @@ import engine.network.DnsEventsUnavailable
 import engine.network.ProxyIpProbeException
 import engine.network.ProxyIpProbeRequest
 import engine.network.ProxyIpProbeResponse
+import engine.network.isIpv4Address
+import engine.network.isIpv6Address
 import engine.network.readOrCreateProxyIpProbeToken
 import engine.proxy.RuntimeRouteRule
 import engine.mihomo.selectedMihomoProfileOrNull
@@ -674,6 +676,30 @@ internal class MihomoRuntimeRepository(
                 rootRuntime = appState.runMode.isRootRunMode(),
                 profileAgeSecretKey = appState.selectedMihomoProfileOrNull()?.ageSecretKey.orEmpty(),
             )
+        }
+
+    /**
+     * The same entry endpoints with hostname servers mapped to the addresses the running core
+     * resolves for them through its own DNS, so live sockets can be attributed to the entry server
+     * exactly. Endpoints whose hostnames the core cannot resolve are dropped: nothing is ever
+     * inferred from local DNS.
+     */
+    suspend fun resolveProxyEntryEndpoints(appState: AppState, entries: List<MihomoProxyEntry>): List<MihomoProxyEntry> =
+        withContext(Dispatchers.IO) {
+            val literal = entries.filter { entry -> isIpv4Address(entry.host) || isIpv6Address(entry.host) }
+            val control = localAsteriskControl(appState) ?: return@withContext literal
+            entries.filterNot { entry -> isIpv4Address(entry.host) || isIpv6Address(entry.host) }
+                .flatMap { entry ->
+                    runCatching {
+                        client.resolveHostAddresses(control, entry.host)
+                            .map { address -> MihomoProxyEntry(host = address, port = entry.port) }
+                    }.getOrElse { error ->
+                        if (error is CancellationException) throw error
+                        emptyList()
+                    }
+                }
+                .plus(literal)
+                .distinct()
         }
 
     suspend fun probeProxyIp(appState: AppState, request: ProxyIpProbeRequest): ProxyIpProbeResponse =

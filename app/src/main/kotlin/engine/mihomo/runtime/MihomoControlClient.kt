@@ -23,6 +23,8 @@ import engine.network.DnsEventsUnavailable
 import engine.network.ProxyIpProbeException
 import engine.network.ProxyIpProbeRequest
 import engine.network.ProxyIpProbeResponse
+import engine.network.isIpv4Address
+import engine.network.isIpv6Address
 import engine.network.decodeDnsEvent
 import engine.proxy.RuntimeRouteRule
 import engine.vpn.AndroidMihomoRuntime
@@ -124,6 +126,20 @@ internal class MihomoControlClient(
         }
         return RuntimeJson.decodeFromString(body)
     }
+
+    /**
+     * The addresses the core's own DNS resolves for a hostname. Used to attribute the core's live
+     * sockets to a proxy entry server without ever resolving anything locally.
+     */
+    fun resolveHostAddresses(config: MihomoControlConfig, host: String): List<String> =
+        DnsQueryRecordTypes.flatMap { type ->
+            runCatching {
+                val root = requestJsonObject(config, "/dns/query?name=${host.urlEncode()}&type=$type")
+                root["Answer"].jsonArrayOrNull().orEmpty().mapNotNull { answer ->
+                    answer.jsonObjectOrNull()?.stringValue("data")?.trim()
+                }
+            }.getOrDefault(emptyList())
+        }.filter { data -> isIpv4Address(data) || isIpv6Address(data) }.distinct()
 
     private suspend fun proxyIpExchange(
         config: MihomoControlConfig,
@@ -955,6 +971,7 @@ internal class MihomoControlClient(
             put("inuse", 0L)
             put("oslimit", 0L)
         }
+        val DnsQueryRecordTypes = listOf("A", "AAAA")
         const val AutoSwitchPath = "/asterisk/auto-switch"
         const val DefaultConnectTimeoutMillis = 2_500
         const val DefaultReadTimeoutMillis = 8_000
