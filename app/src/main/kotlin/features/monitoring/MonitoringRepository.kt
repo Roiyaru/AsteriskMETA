@@ -222,29 +222,61 @@ internal class MonitoringRepository(
         appState: AppState,
         node: MihomoProxyNodeId,
         entries: List<MihomoProxyEntry>,
-    ): AddressFamily? {
-        if (!appState.proxyRunning) return null
-        if (entries.isEmpty()) {
-            logExitFamilyDiagnostic(node, "entries=0")
-            return null
+    ): AddressFamily? = resolveExitNodeFamilies(appState, mapOf(node to entries))[node]
+
+    /**
+     * Batch variant of [resolveExitNodeFamily]: one socket sample answers every node of the poll
+     * round. All matching, and the diagnostics that write the shared log file, run off the main
+     * thread — on it a detection round froze the node pages the moment detection started.
+     */
+    suspend fun resolveExitNodeFamilies(
+        appState: AppState,
+        nodes: Map<MihomoProxyNodeId, List<MihomoProxyEntry>>,
+    ): Map<MihomoProxyNodeId, AddressFamily?> = withContext(Dispatchers.IO) {
+        if (nodes.isEmpty()) return@withContext emptyMap()
+        if (!appState.proxyRunning) return@withContext nodes.keys.associateWith { null }
+        val resolvedById = nodes.entries.associate { (node, entries) ->
+            node to if (entries.isEmpty()) {
+                logExitFamilyDiagnostic(node, "entries=0")
+                emptyList()
+            } else {
+                mihomoRuntime.resolveProxyEntryEndpoints(appState, entries)
+            }
         }
-        val resolved = mihomoRuntime.resolveProxyEntryEndpoints(appState, entries)
-        if (resolved.isEmpty()) {
-            logExitFamilyDiagnostic(node, "entries=${entries.size} resolved=0 hosts=${entrySummary(entries)}")
-            return null
+        val sockets = if (resolvedById.values.any { resolved -> resolved.isNotEmpty() }) {
+            coreSockets(appState)
+        } else {
+            null
         }
-        val sockets = coreSockets(appState)
-        if (sockets == null) {
-            logExitFamilyDiagnostic(node, "resolved=${resolved.size} sockets=unavailable hosts=${entrySummary(resolved)}")
-            return null
+        nodes.keys.associateWith { node ->
+            val original = nodes[node].orEmpty()
+            val resolved = resolvedById[node].orEmpty()
+            when {
+                original.isNotEmpty() && resolved.isEmpty() -> {
+                    logExitFamilyDiagnostic(node, "entries=${original.size} resolved=0 hosts=${entrySummary(original)}")
+                    null
+                }
+                resolved.isEmpty() -> null
+                sockets == null -> {
+                    logExitFamilyDiagnostic(node, "resolved=${resolved.size} sockets=unavailable hosts=${entrySummary(resolved)}")
+                    null
+                }
+                else -> {
+                    val family = selectEntryFamily(resolved, sockets)
+                    val peers = if (family == null) " peers=${peerSummary(sockets)}" else ""
+                    logExitFamilyDiagnostic(
+                        node,
+                        "resolved=${resolved.size} sockets=${sockets.size} family=$family " +
+                            "hosts=${entrySummary(resolved)}$peers",
+                    )
+                    family
+                }
+            }
         }
-        val family = selectEntryFamily(resolved, sockets)
-        logExitFamilyDiagnostic(
-            node,
-            "resolved=${resolved.size} sockets=${sockets.size} family=$family hosts=${entrySummary(resolved)}",
-        )
-        return family
     }
+
+    private fun peerSummary(sockets: List<CoreSocketEndpoint>): String =
+        sockets.take(4).joinToString(",") { socket -> "${socket.remoteAddress}:${socket.remotePort}" }
 
     private fun entrySummary(entries: List<MihomoProxyEntry>): String =
         entries.take(4).joinToString(",") { entry -> "${entry.host}:${entry.port ?: "*"}" }

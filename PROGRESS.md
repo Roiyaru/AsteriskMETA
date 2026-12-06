@@ -150,6 +150,33 @@
   - 判定红线不变：只认真实已建立连接，不使用本地 DNS 推断/本机测速/`ip-version`；
     无连接或无法匹配不显示。已知局限：`dialer-proxy` 链式节点的实连在外层中转入口，
     尚未跟随归属（如有日志证实再处理）。
+- **第十轮（690 严重回归：节点策略页卡死崩溃 → 根因确诊并修复）**：
+  - 现象（用户 A/B 双图对照）：组条目页（选中项是 Selector/URLTest 等组节点）完全正常；
+    节点条目页（选中项是真实节点）只要开启代理、点开即「正在加载代理」后卡死，需上滑
+    清理；不看该页则应用与代理全程正常。系统 logcat 两次复现均为冻结型卡死（无 Java
+    崩溃栈，进程被 SwipeUpClean 杀死）。
+  - 根因（三条证据链闭合）：①页面相关性 = 检测循环只在选中项为真实节点时激活（组节点
+    被 `isMihomoProxyGroupNode` 短路）；②应用内日志显示轮询同时处理 `🟢 直连`、
+    `COMPATIBLE`、`[Car]` 三节点，`entries=0` 节点触发 `mihomoProxyEntries` 全局归属
+    回退（全量 readText + age 解密 + snakeyaml 解析全部订阅 payload）且空结果不缓存、
+    每 3s 重扫；③检测诊断 `logExitFamilyDiagnostic` 在**主线程**调 `AndroidAppLogger` →
+    `SharedLogFile.append` 同步跨进程文件锁写入，与 `:service` 进程 mihomo 核心高频日志
+    （43s 4183 行 + 周期性 trim 整文件重写长时间持锁）抢锁，`FileChannel.lock` 非公平 →
+    主线程可被无限期阻塞 → UI 冻结在「正在加载代理」最后一帧。三者叠加即秒冻且不恢复。
+  - 修复（检测语义与冻结显示层零改动）：
+    ① 入口提取结果按 profile 签名缓存（`proxyEntryCache`，非空结果存活到 runtimeEpoch
+    变化，空结果 ~60s 低频重试）+ profile YAML 解析缓存（`parsedMihomoProfile`）——
+    轮询间成本降至缓存命中；
+    ② 跳过 mihomo 本地内置出站（DIRECT/REJECT/REJECT-DROP/PASS/COMPATIBLE，按名字或
+    类型判别 `isMihomoLocalBuiltinNode`）——永不拨入口的节点不再触发任何扫描；
+    ③ 套接字采样每轮一次全节点共享（批量接口 `resolveExitNodeFamilies`），诊断日志与
+    全部匹配工作移出主线程（`withContext(Dispatchers.IO)`），消除与核心日志的锁竞争；
+    ④ 匹配诊断增强：`family=null` 且有套接字时追加 `peers=` 对端摘要，解释匹配落空。
+  - 附带修正：`runCatching` 重新抛出 `CancellationException`（此前被吞，切页取消恢复
+    变慢）。新增单测 `MihomoProxyListReducerTest`（内置节点短路/远端节点不误伤）。
+  - 诊断证据留存：690 检测链路本身已全通（`sockets=59 tables=0 merged=15` getpeername
+    采样正常、`resolved=1` 入口提取正常、`family=null` 为当时确无活跃连接——红线下正确
+    不显示）；`[Car]🇭🇰 HK 1|2.0x|SZ` 入口 `14.18.189.3:53611` 待有流量时再验证匹配。
 
 ## 2026-12-02：全局绕过私有网络
 

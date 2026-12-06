@@ -115,7 +115,6 @@ import app.navigation.Route
 import app.navigation.MainDestination
 import engine.mihomo.MihomoProfileFactory
 import engine.mihomo.MihomoProviderMetadataCache
-import engine.mihomo.MihomoProxyEntry
 import engine.mihomo.hasUsableMihomoProfile
 import engine.mihomo.selectedMihomoProfileOrNull
 import utils.sha256Hex
@@ -140,6 +139,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.roundToInt
 import ui.layout.pageContentPaddingWithCutout
 import ui.layout.pageListPadding
@@ -501,17 +501,27 @@ fun MihomoProxyPage(
             exitNodeFamilies.clear()
         }
         if (!exitNodeFamilyEpoch.proxyRunning) return@LaunchedEffect
-        val entriesById = mutableMapOf<MihomoProxyNodeId, List<MihomoProxyEntry>>()
         while (true) {
-            val missing = selectedExitNodeIds.filter { id -> id !in exitNodeFamilies }
+            val missing = selectedExitNodeIds
+                .filter { id -> id !in exitNodeFamilies }
+                .filterNot { id -> isMihomoLocalBuiltinNode(proxies, id) }
             if (missing.isEmpty()) return@LaunchedEffect
-            missing.forEach { id ->
-                val family = runCatching {
-                    val entries = entriesById[id] ?: services.mihomoRuntime
-                        .proxyEntryEndpoints(appState, id)
-                        .also { fetched -> if (fetched.isNotEmpty()) entriesById[id] = fetched }
-                    services.monitoring.resolveExitNodeFamily(appState, id, entries)
-                }.getOrNull()
+            // A round parses the profile and provider payloads, samples the core's sockets and
+            // writes diagnostics to the shared log file; on the main thread that froze the node
+            // pages the moment detection started, so the whole round runs on IO. Extraction
+            // results are cached by the runtime, so polling stays cheap between rounds.
+            val families = withContext(Dispatchers.IO) {
+                runCatching {
+                    val entriesById = missing.associateWith { id ->
+                        services.mihomoRuntime.proxyEntryEndpoints(appState, id)
+                    }
+                    services.monitoring.resolveExitNodeFamilies(appState, entriesById)
+                }.getOrElse { error ->
+                    if (error is CancellationException) throw error
+                    emptyMap()
+                }
+            }
+            families.forEach { (id, family) ->
                 if (family != null) {
                     exitNodeFamilies[id] = setOf(family)
                 }

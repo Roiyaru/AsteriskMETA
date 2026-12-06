@@ -664,19 +664,49 @@ internal class MihomoRuntimeRepository(
     suspend fun proxyEntryHosts(appState: AppState, node: MihomoProxyNodeId): List<String> =
         proxyEntryEndpoints(appState, node).map(MihomoProxyEntry::host).distinct()
 
+    /**
+     * Entry extraction re-reads the published profile and, when a node's own provider cannot place
+     * it, replays every provider's naming pipeline over age-decrypted payloads. Repeating that per
+     * poll round froze the node pages, so results are cached per profile signature and node:
+     * non-empty answers live for the runtime, empty answers are retried rarely so a payload that
+     * appears after a provider update is eventually seen.
+     */
     suspend fun proxyEntryEndpoints(appState: AppState, node: MihomoProxyNodeId): List<MihomoProxyEntry> =
         withContext(Dispatchers.IO) {
             if (node.fallbackGroupName != null) return@withContext emptyList()
             val file = publishedProfileFile()
-            val profile = file.readText().loadMihomoProfileObject() ?: return@withContext emptyList()
-            profile.mihomoProxyEntries(
+            val signature = "${file.path}:${file.length()}:${file.lastModified()}"
+            val epoch = state.value.runtimeEpoch
+            val cacheKey = "$signature|${node.providerName.orEmpty()}|${node.name}"
+            val cached = proxyEntryCache[cacheKey]
+            if (cached != null && cached.epoch == epoch) {
+                if (cached.entries.isNotEmpty()) return@withContext cached.entries
+                if (System.currentTimeMillis() - cached.extractedAtMillis < EmptyProxyEntryRetryMillis) {
+                    return@withContext emptyList()
+                }
+            }
+            val profile = loadMihomoProfileObjectCached(file, signature)
+            val entries = profile?.mihomoProxyEntries(
                 nodeName = node.name,
                 providerName = node.providerName,
                 dataDir = checkNotNull(file.parentFile),
                 rootRuntime = appState.runMode.isRootRunMode(),
                 profileAgeSecretKey = appState.selectedMihomoProfileOrNull()?.ageSecretKey.orEmpty(),
-            )
+            ) ?: emptyList()
+            if (proxyEntryCache.size > ProxyEntryCacheMaxSize) {
+                proxyEntryCache.entries.removeIf { (_, value) -> value.epoch != epoch }
+            }
+            proxyEntryCache[cacheKey] = CachedProxyEntries(entries, epoch, System.currentTimeMillis())
+            entries
         }
+
+    private fun loadMihomoProfileObjectCached(file: File, signature: String): Map<String, Any?>? {
+        val cached = parsedMihomoProfile.get()
+        if (cached != null && cached.first == signature) return cached.second
+        val profile = runCatching { file.readText().loadMihomoProfileObject() }.getOrNull()
+        parsedMihomoProfile.set(profile?.let { signature to it })
+        return profile
+    }
 
     /**
      * The same entry endpoints with hostname servers mapped to the addresses the running core
@@ -730,6 +760,16 @@ internal class MihomoRuntimeRepository(
     private val resolvedHostAddresses =
         java.util.concurrent.ConcurrentHashMap<String, MutableSet<String>>()
     private val resolvedHostAddressesEpoch = java.util.concurrent.atomic.AtomicLong(Long.MIN_VALUE)
+
+    private data class CachedProxyEntries(
+        val entries: List<MihomoProxyEntry>,
+        val epoch: Long,
+        val extractedAtMillis: Long,
+    )
+
+    private val proxyEntryCache = java.util.concurrent.ConcurrentHashMap<String, CachedProxyEntries>()
+    private val parsedMihomoProfile =
+        java.util.concurrent.atomic.AtomicReference<Pair<String, Map<String, Any?>>?>(null)
 
     private val loggedEntryResolutions = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
@@ -1673,3 +1713,8 @@ private fun AppState.mihomoRuntimeConfigKey(backend: MihomoRuntimeBackend): Int 
 private fun AppState.exposeBridgePorts(): Boolean {
     return proxyRunning && !runMode.isRootRunMode()
 }
+
+/** How long an empty entry extraction answer is trusted before the providers are scanned again. */
+private const val EmptyProxyEntryRetryMillis = 60_000L
+
+private const val ProxyEntryCacheMaxSize = 256

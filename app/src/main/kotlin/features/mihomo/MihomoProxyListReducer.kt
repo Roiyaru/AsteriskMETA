@@ -153,6 +153,20 @@ private val MihomoProxyGroupNodeTypes = setOf(
     "relay",
 )
 
+/**
+ * Local built-in outbounds never dial a remote entry server, so no live core connection can ever
+ * be attributed to them and they never report an exit address family. Detection skips them so a
+ * poll round never replays the expensive provider scan for a node that cannot resolve.
+ */
+internal fun isMihomoLocalBuiltinNode(proxies: MihomoProxiesState, id: MihomoProxyNodeId): Boolean {
+    if (id.name.uppercase() in MihomoLocalBuiltinNames) return true
+    return proxies.node(id).type.lowercase() in MihomoLocalBuiltinTypes
+}
+
+private val MihomoLocalBuiltinNames = setOf("DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE")
+
+private val MihomoLocalBuiltinTypes = setOf("direct", "reject", "rejectdrop", "pass", "compatible")
+
 private fun List<MihomoProxyNodeId>.sortMihomoProxyNodeNames(
     proxies: MihomoProxiesState,
     sort: Int,
