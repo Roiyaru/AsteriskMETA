@@ -81,7 +81,7 @@ import kotlin.time.Duration.Companion.milliseconds
 internal class MonitoringRepository(
     private val appScope: CoroutineScope,
     context: Context,
-    rootAccess: AndroidRootShellGateway,
+    private val rootAccess: AndroidRootShellGateway,
     private val stateStore: AndroidAppStateStore,
     private val mihomoRuntime: MihomoRuntimeRepository,
 ) {
