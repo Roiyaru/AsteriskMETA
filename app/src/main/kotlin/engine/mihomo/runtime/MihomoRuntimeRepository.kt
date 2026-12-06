@@ -1066,7 +1066,9 @@ internal class MihomoRuntimeRepository(
     ) {
         when (backend) {
             MihomoRuntimeBackend.Bridge -> {
-                if (appState.runMode == RunModeVpnService && VpnSession.isRunning(appContext)) {
+                if (appState.runMode == RunModeVpnService &&
+                    (appState.proxyRunning || VpnSession.isRunning(appContext))
+                ) {
                     AndroidMihomoRuntime.releaseStandby()
                     throw ConnectException("VPN session owns the Mihomo runtime")
                 }
@@ -1217,13 +1219,11 @@ internal class MihomoRuntimeRepository(
         val signatureMatches = synchronized(runtimeStateLock) {
             preparedRuntimeSignature == signature
         }
+        val vpnOwnsRuntime = appState.runMode == RunModeVpnService &&
+            (appState.proxyRunning || VpnSession.isRunning(appContext))
         return signatureMatches && when (signature.backend) {
-            MihomoRuntimeBackend.Bridge -> AndroidMihomoRuntime.isLoaded() &&
-                !(appState.runMode == RunModeVpnService && VpnSession.isRunning(appContext))
-            MihomoRuntimeBackend.Api -> {
-                appState.runMode == RunModeVpnService && VpnSession.isRunning(appContext) ||
-                        !AndroidMihomoRuntime.isLoaded()
-            }
+            MihomoRuntimeBackend.Bridge -> AndroidMihomoRuntime.isLoaded() && !vpnOwnsRuntime
+            MihomoRuntimeBackend.Api -> vpnOwnsRuntime || !AndroidMihomoRuntime.isLoaded()
         }
     }
 
@@ -1621,7 +1621,9 @@ private fun Throwable.isTransientControlConnectionFailure(): Boolean {
 private fun AppState.mihomoRuntimeBackend(context: Context): MihomoRuntimeBackend {
     return if (
         usesRawMihomoConfig() || proxyRunning && runMode.isRootRunMode() ||
-        runMode == RunModeVpnService && VpnSession.isRunning(context)
+        // While the VPN service runs — or is starting — the in-process standby core must never
+        // take over: proxyRunning covers the long start-up tail the session probe can miss.
+        runMode == RunModeVpnService && (proxyRunning || VpnSession.isRunning(context))
     ) {
         MihomoRuntimeBackend.Api
     } else {

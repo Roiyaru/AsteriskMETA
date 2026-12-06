@@ -1,6 +1,6 @@
 # PROGRESS.md
 
-最后更新：2026-12-06 23:33（本地时间）
+最后更新：2026-12-07 04:21（本地时间）
 
 ## 2026-12-06：出口节点显示 IPv4/IPv6 + 合并上游新基线
 
@@ -177,6 +177,49 @@
   - 诊断证据留存：690 检测链路本身已全通（`sockets=59 tables=0 merged=15` getpeername
     采样正常、`resolved=1` 入口提取正常、`family=null` 为当时确无活跃连接——红线下正确
     不显示）；`[Car]🇭🇰 HK 1|2.0x|SZ` 入口 `14.18.189.3:53611` 待有流量时再验证匹配。
+- **第十一轮（691 仍卡死：双核心抢跑确诊——UI 备用核心在服务运行期被反复全量加载）**：
+  - 现象：691 含第十轮全部缓解后用户复测「691 还是进入节点页触发卡死」。新 zip
+    （2026-12-07_03.57.zip）采集过滤器只抓到采集工具自身（com.tortel.syslog），无诊断
+    价值；有效证据来自 690 系统 logcat（07_12-02-47-28_747.log）与 691 会话导出日志。
+  - 新证据（690 系统 logcat，UI 进程 pid 13039 / 服务进程 pid 13345）：
+    ① UI 进程在服务核心运行期间**三次**全量加载备用核心（02:47:36、02:47:49、02:48:06，
+    `Loaded mihomo runtime profile source=memory`），`Clash.reset()+load` 在
+    AndroidMihomoRuntime 全局 @Synchronized 监视器内 runBlocking，实测一次持锁 1.913s
+    （`Long monitor contention ... in rx.b(awaitServiceCall) for 1.913s`——用户点启动
+    代理的服务调用被备用加载挡在锁上）；② 每次加载伴随「Closing outdated proxy」全组
+    关闭 + 数十个 provider 初始化 + DNS 查询 + `updateHttpProxyProviders` 对订阅源的
+    HTTP 刷新（403/503 失败重试，`Failed to refresh Standby provider usage`）；③ 备用
+    核心在 UI 进程持续跑健康检查（`GoLog: Health Checked, proxy: [SNTP]...`），与
+    :service 核心日志形成双核洪流，经 MihomoCoreLogSubscriber → AndroidAppLogger →
+    SharedLogFile 跨进程排他文件锁叠加竞争；④ 691 会话日志同款：VPN 会话 03:40:16
+    建立，03:40:23 UI 仍加载 source=memory 备用核心（`exposeBridgePorts()`=proxyRunning
+    且非 root ⇒ source=memory 即证明抢跑发生在 `proxyRunning` 尚未置位的窗口）。
+  - 根因（双缺口）：会话所有权判定依赖 `VpnSession` 文件锁探测 + 滞后的
+    `appState.proxyRunning`：① 启动长尾——`AsteriskVpnService.start` reply 后
+    `AndroidProxyEngine` 仍在跑 `refreshProviderUsageAfterActivation`（订阅源 403 重试
+    可达数十秒），`proxyRunning` 此后才置 true；期间节点页交互（refreshProxies /
+    focusDelayTestGroup / 测速 / 3s 检测循环）把后端判为 Bridge → `prepareRuntime`
+    guard 放行 → `ensureLoaded` 全量加载备用核心；② 文件锁探测在真机上于会话存活期
+    静默返回 false（无 `Failed to probe` 告警、无 `VPN session owns` 抛出、加载成功
+    实证），服务 startVpn 的 stopVpn→open 间隙同样放行。每次 AppState 变化使
+    `MihomoPreparedRuntimeSignature` 失配重新评估、config 签名变化即再次全量重载
+    （690 冻结窗口前后 3 次、691 同款），叠加即节点页秒冻。
+  - 修复（检测红线与检测语义零改动）：
+    ① `VpnSession` 增加「本进程已启动会话」记忆（`markExpected`/`clearExpected`）：
+    `VpnMihomoEngine.launch` 自启动开始置位（覆盖 profile 编译、startVpn 执行与
+    provider 刷新长尾），watch 确认锁释放 / 显式 stop / 启动失败时清除；
+    `readRunning` 判定 `ownedHere || expectedHere || 文件锁探测`，堵死探测失效与
+    启动窗口；
+    ② 所有权判定加 `proxyRunning` 兜底（`mihomoRuntimeBackend` / `prepareRuntime`
+    guard / `isInteractiveRuntimePrepared`）：VPN 模式 `proxyRunning || isRunning`
+    一律视为服务持有，UI 备用核心永不加载；
+    ③ 控制通道同步（`mihomoControlConfig`）：同条件改走会话 unix socket
+    （controller.sock），节点列表/测速/出口检测统一与服务核心通信。
+  - 效果：代理运行（含启动全窗口）期间 UI 不再加载备用核心——2s 级全局锁、provider
+    403 重试、双核健康检查与日志洪流全部消除；代理关闭时本地预览（备用核心）不变。
+    顺带修复探测失效时「关代理」漏发 stop 的隐患（`runtimeRunning()` 与探测同源）。
+  - 遗留观察：`family=null` 匹配缺口（peers 显示中转对端而非入口 `14.18.189.3:53611`）
+    沿第九轮口径待有流量时验证；后续日志导出需包含应用 pid（本次 zip 采集失败同因）。
 
 ## 2026-12-02：全局绕过私有网络
 

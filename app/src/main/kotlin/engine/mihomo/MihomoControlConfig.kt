@@ -49,7 +49,12 @@ internal fun Context.mihomoControllerSocket(): File = File(filesDir, "clash/cont
 
 internal fun AppState.mihomoControlConfig(context: Context, runMode: Int = this.runMode): MihomoControlConfig {
     val control = mihomoControlConfig()
-    return if (!usesRawMihomoConfig() && runMode == RunModeVpnService && VpnSession.isRunning(context)) {
+    // While the VPN service runs — or is starting — its controller listens on the session unix
+    // socket only; proxyRunning covers the start-up tail the session probe can miss.
+    return if (
+        !usesRawMihomoConfig() && runMode == RunModeVpnService &&
+        (proxyRunning || VpnSession.isRunning(context))
+    ) {
         control.copy(unixSocketPath = context.mihomoControllerSocket().absolutePath)
     } else {
         control
