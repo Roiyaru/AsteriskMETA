@@ -1,6 +1,6 @@
 # PROGRESS.md
 
-最后更新：2026-12-06 20:45（本地时间）
+最后更新：2026-12-06 22:15（本地时间）
 
 ## 2026-12-06：出口节点显示 IPv4/IPv6 + 合并上游新基线
 
@@ -42,6 +42,17 @@
   - 云端验证通过：CI Build（run 47649613668）与 Build Release APKs（run 47649613699）均 success。
   - pre-release `v1.3.3-dev-187`（version code 682）已发布，说明仅含本次工作内容，应用名
     `AsteriskMETA Dev`，产物 `AsteriskMETA_1.3.3-ameta-pre-682-arm64-v8a.apk`。
+- **第四轮（修复 683 中 v4/v6 标签完全不显示）**：
+  - 根因：入口连接是「按需建立」的——核心仅在该节点存在实时流时才持有到入口服务器的已建立
+    连接（SS/Trojan 无传输层保活），而解析只在进入页面瞬间执行一次；取样时刻无连接 → 永不显示。
+    排查已排除：entries 解析（组成员 id 携带 providerName，`proxyEntryEndpoints` 正常返回，
+    phase-1 标签曾显示可证）、`fallbackGroupName` 早退（上游 `53a6503` 起既有）、
+    run mode 覆盖（0 走 VPN 服务查询，1-4 走 ROOT）、套接字解析（`CoreSocketsTest` 覆盖）。
+  - 修复：`MihomoProxyPage` 的 LaunchedEffect 改为 3 秒周期轮询（`ExitNodeFamilyRefreshIntervalMillis`），
+    持续从核心进程实时套接字刷新；有真实已建立连接时显示地址族，连接消失即隐藏（仍只认实时连接，
+    无连接/无法匹配不显示）。入口端点一轮解析缓存复用、为空时逐轮重试（provider 文件延迟就绪可恢复）。
+  - `MonitoringRepository.resolveExitNodeFamily` 拆出 `(appState, entries)` 重载供轮询复用，
+    旧 `(appState, node)` 委托之；`SelectEntryFamilyTest` 语义不变。
 
 ## 2026-12-02：全局绕过私有网络
 

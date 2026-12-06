@@ -15,6 +15,7 @@ import engine.network.parseSocketInodes
 import engine.root.runtime.RootSupervisorController
 import engine.root.runtime.runningCorePid
 import engine.vpn.AsteriskVpnService
+import engine.mihomo.MihomoProxyEntry
 import engine.mihomo.raw.loadSelectedRawConfig
 import engine.mihomo.raw.usesRawMihomoConfig
 import engine.mihomo.runtime.MihomoConnection
@@ -215,9 +216,15 @@ internal class MonitoringRepository(
      * The address family of the live connection from the core to the selected exit node's entry
      * server, or null when there is no such connection. Nothing is inferred from local state.
      */
-    suspend fun resolveExitNodeFamily(appState: AppState, node: MihomoProxyNodeId): AddressFamily? {
+    suspend fun resolveExitNodeFamily(appState: AppState, node: MihomoProxyNodeId): AddressFamily? =
+        resolveExitNodeFamily(appState, mihomoRuntime.proxyEntryEndpoints(appState, node))
+
+    /**
+     * The same verdict for callers that poll: the entry endpoints can be resolved once and
+     * reused across samples while only the live sockets are re-read.
+     */
+    suspend fun resolveExitNodeFamily(appState: AppState, entries: List<MihomoProxyEntry>): AddressFamily? {
         if (!appState.proxyRunning) return null
-        val entries = mihomoRuntime.proxyEntryEndpoints(appState, node)
         if (entries.isEmpty()) return null
         val sockets = coreSockets(appState) ?: return null
         return selectEntryFamily(entries, sockets)

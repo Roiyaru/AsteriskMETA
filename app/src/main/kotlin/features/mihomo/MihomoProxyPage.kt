@@ -115,6 +115,7 @@ import app.navigation.Route
 import app.navigation.MainDestination
 import engine.mihomo.MihomoProfileFactory
 import engine.mihomo.MihomoProviderMetadataCache
+import engine.mihomo.MihomoProxyEntry
 import engine.mihomo.hasUsableMihomoProfile
 import engine.mihomo.selectedMihomoProfileOrNull
 import utils.sha256Hex
@@ -484,10 +485,26 @@ fun MihomoProxyPage(
         exitNodeFamilies.keys.filter { id -> id !in selectedExitNodeIds }
             .forEach { id -> exitNodeFamilies.remove(id) }
         if (!appState.proxyRunning) return@LaunchedEffect
-        selectedExitNodeIds.forEach { id ->
-            exitNodeFamilies.remove(id)
-            val family = runCatching { services.monitoring.resolveExitNodeFamily(appState, id) }.getOrNull()
-            if (family != null) exitNodeFamilies[id] = family
+        // The core only holds the entry connection while it streams through the node, so the
+        // family is re-read from the core's live sockets on a timer: the label shows while a real
+        // connection exists and hides the moment there is none. Entry endpoints are resolved
+        // once and fetched again only while empty.
+        val entriesById = mutableMapOf<MihomoProxyNodeId, List<MihomoProxyEntry>>()
+        while (true) {
+            selectedExitNodeIds.forEach { id ->
+                val family = runCatching {
+                    val entries = entriesById[id] ?: services.mihomoRuntime
+                        .proxyEntryEndpoints(appState, id)
+                        .also { fetched -> if (fetched.isNotEmpty()) entriesById[id] = fetched }
+                    services.monitoring.resolveExitNodeFamily(appState, entries)
+                }.getOrNull()
+                if (family != null) {
+                    exitNodeFamilies[id] = family
+                } else {
+                    exitNodeFamilies.remove(id)
+                }
+            }
+            delay(ExitNodeFamilyRefreshIntervalMillis)
         }
     }
 
@@ -1644,6 +1661,7 @@ private fun MihomoProxyLoadingCard() {
 }
 
 private const val MihomoDelaySortRefreshMillis = 3_000L
+private const val ExitNodeFamilyRefreshIntervalMillis = 3_000L
 private val MihomoProxyNodeCardHeight = 112.dp
 
 // Compact (multi-column) cards fit a two-line title, a 2dp gap and the 28dp protocol/delay line.
